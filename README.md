@@ -696,6 +696,10 @@ docker/                 Compose, Umgebungsvariablen und EntryPoint
 .github/workflows/      schlanke CI-Prüfungen
 ~~~
 
+## Produktionsdeployment
+
+Die [Deployment-Anleitung](DEPLOY.md) beschreibt die Einrichtung der Produktionsumgebung und die Betriebscheckliste aus Issue #194.
+
 ## GitHub und Dokumentation
 
 - GitHub Issues enthalten technische Aufgaben, Akzeptanzkriterien und Fortschritt.

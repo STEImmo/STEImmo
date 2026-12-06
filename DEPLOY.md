@@ -1,0 +1,81 @@
+# STEImmo deployen
+
+Diese Anleitung beschreibt den Produktionsrollout auf Ubuntu ARM64 mit Docker Compose, GHCR und dem vorhandenen Caddy. Serveränderungen, der erste Release und echter E-Mail-Versand brauchen eine Betriebsfreigabe.
+
+## 1. Zielserver vorbereiten
+
+Docker Engine und das Compose-Plugin bereitstellen. Architektur mit `uname -m` prüfen und sicherstellen, dass der interne Port 8010 frei ist. Mit den Betriebsdateien aus dem vorgesehenen Release als Administrator ausführen.
+
+```bash
+bash ops/bootstrap-server.sh deploy
+```
+
+Das Skript legt Verzeichnisse unter `/srv/steimmo`, das Produktionsnetzwerk und benannte Volumes an. Bei privatem GHCR-Paket richtet der Benutzer `deploy` den Registry-Zugang mit Leserechten ein. Die [Serverbefehle im ADR](docs/decisions/0018-ghcr-server-deployment.md#einmalige-inbetriebnahme) enthalten die Details zum Registry-Login und Proxy.
+
+## 2. Django-Konfiguration und Produktions-Env anlegen
+
+`docker/compose.prod.yaml` setzt `DJANGO_SETTINGS_MODULE=config.settings_production`. [config/settings_production.py](config/settings_production.py) und die Basisdatei `config/settings.py` kommen bereits im Release-Image mit. Die standortspezifischen Werte werden in `/srv/steimmo/shared/.env` eingetragen. Bei einer Erstinstallation aus dem Release-Verzeichnis ausführen.
+
+```bash
+sudo install -m 0600 -o deploy docker/.env.prod.example /srv/steimmo/shared/.env
+```
+
+Bei einer bestehenden Installation die vorhandene Datei bearbeiten. Den Kopierbefehl ausschließlich bei einer frischen Installation verwenden. Alle Platzhalter ersetzen. Für Django und PostgreSQL getrennte Geheimnisse erzeugen, etwa je einmal mit `openssl rand -hex 32`. Bei einer vorhandenen Datenbank die gültigen Zugangsdaten und bisherigen Volume-Namen übernehmen.
+
+| Einstellung | Wert festlegen |
+| --- | --- |
+| `DJANGO_SECRET_KEY`, `DJANGO_DEBUG` | Eigenständiges Produktionsgeheimnis und `0` für Debug. |
+| `DJANGO_ALLOWED_HOSTS`, `DJANGO_CSRF_TRUSTED_ORIGINS` | Öffentlicher Domainname bzw. vollständiger HTTPS-Ursprung. |
+| `STEIMMO_BIND_IP`, `DJANGO_LOGIN_THROTTLE_TRUSTED_PROXY_IPS` | Interne Docker-Host-Adresse für Caddy und anschließend dessen gemessene Quell-IP aus Schritt 3. |
+| `DJANGO_SECURE_HSTS_SECONDS` | Mit `0` beginnen. Nach erfolgreicher HTTPS-Abnahme die freigegebene Dauer in Sekunden setzen. |
+| `POSTGRES_DB`, `POSTGRES_USER`, `POSTGRES_PASSWORD` | Datenbankname, technischer Benutzer und Passwort. |
+| `POSTGRES_VOLUME_NAME`, `MEDIA_VOLUME_NAME`, `TZ` | Eindeutige persistente Volumes und vorgesehene Zeitzone. |
+| `DJANGO_EMAIL_HOST`, `DJANGO_EMAIL_PORT`, `DJANGO_EMAIL_USE_TLS` | SMTP-Server, Port und TLS gemäß Anbieter. |
+| `DJANGO_EMAIL_HOST_USER`, `DJANGO_EMAIL_HOST_PASSWORD`, `DJANGO_DEFAULT_FROM_EMAIL` | Relay-Zugang gemäß Anbieter und freigegebener Standardabsender. |
+| `DJANGO_CALLBACK_RECIPIENTS` | Empfänger für Rückrufwünsche. Vor Aktivierung der Funktion konfigurieren. |
+
+## 3. DNS, Caddy und Proxy-Vertrauen einrichten
+
+DNS auf den Zielserver zeigen lassen. Den öffentlichen Static-Pfad `/srv/steimmo/public` schreibgeschützt in Caddy einbinden und den Site-Block aus [ops/caddy-steimmo.caddy](ops/caddy-steimmo.caddy) übernehmen. Das Caddyfile validieren und laden. Die genaue Reihenfolge für die einmalige Neuerstellung des Caddy-Containers steht im [Deployment-ADR](docs/decisions/0018-ghcr-server-deployment.md#root-befehle-für-den-bestätigten-server).
+
+Als Administrator mit einem verfügbaren GHCR-Image-Digest die Proxy-Adresse messen. Containername und Bind-Adresse entsprechen hier dem vorgesehenen Server.
+
+```bash
+bash ops/proxy-source.sh n8n-docker-caddy-1 172.17.0.1 'ghcr.io/steimmo/steimmo@sha256:<digest>'
+```
+
+Die Ausgabe in `DJANGO_LOGIN_THROTTLE_TRUSTED_PROXY_IPS` eintragen. Nach einer späteren Neuerstellung des Proxys die Adresse erneut prüfen.
+
+## 4. GitHub konfigurieren, deployen und abnehmen
+
+1. Das GitHub-Environment `deploy` auf `main` beschränken. `DEPLOY_KNOWN_HOSTS` mit dem unabhängig geprüften SSH-Hostschlüssel setzen und `DEPLOY_SSH_PASSWORD` im geschützten Secret-Store hinterlegen. Zielhost, Port, Benutzer und Pfad mit dem [Deploy-Workflow](.github/workflows/deploy.yml) abgleichen.
+2. Nach Betriebsfreigabe das geprüfte ARM64-Image per Digest ausrollen. Bei Updates sichert das [Release-Skript](ops/deploy.sh) PostgreSQL und Media vor der Migration. Anschließend sammelt es statische Dateien und prüft die Erreichbarkeit.
+3. Commit, Image-Digest, Vorgängerrelease, Sicherungsreferenz und Migrationsergebnis festhalten. Im Produktionsstack `python manage.py deployment_preflight` und `python manage.py check --deploy` ausführen. Die Ergebnisse und die HTTPS-Prüfung von Startseite, `/health/` und einer Static-Datei zum Release ablegen.
+4. Im Fehlerfall Phase und Ursache festhalten. Vor einem Image-Rollback die Schemakompatibilität prüfen. Ein Datenbank- oder Media-Restore erfordert eine eigene Freigabe.
+
+## 5. Betriebscheckliste für den Produktionsrollout
+
+[Issue #194](https://github.com/STEImmo/STEImmo/issues/194) beschreibt die Betriebsaufgaben vor dem ersten produktiven Datenbestand. Für jeden Punkt trägt der Betrieb die zuständige Person, die konkrete Entscheidung, die Freigabe und das Datum ein. Nach der Umsetzung kommt ein Link zum Abnahmenachweis hinzu. Technische Sollwerte und Ablageorte dürfen dokumentiert werden. Geheimwerte gehören in die jeweils geschützte Ablage.
+
+### Konfiguration vor dem ersten Release
+
+| Bereich | Zu dokumentieren | Abnahmenachweis |
+| --- | --- | --- |
+| PostgreSQL | Datenbankname, technischer Benutzer, interne Adresse, persistentes Volume und geschützter Ablageort des Passworts | Anwendung verbindet sich mit dem vorgesehenen Konto. PostgreSQL hat keinen veröffentlichten Host-Port. |
+| Django und Secrets | Produktionsprofil `config.settings_production`, `DJANGO_DEBUG=0`, Ablageort des eigenständigen `DJANGO_SECRET_KEY` und der Deploy-Zugangsdaten, jeweils mit verantwortlicher Person | Produktionsprüfung erfolgreich. Server-Env gehört `deploy` und hat Modus `0600`. |
+| SMTP | Host, Port, Verschlüsselung, Relay-Authentifizierung, Standardabsender und Nachweis der Absender- bzw. Domainfreigabe | Nach Freigabe Registrierung und Mitarbeiter-MFA mit einem Testempfänger prüfen. |
+| Domain und Proxy | DNS-Ziel, `DJANGO_ALLOWED_HOSTS`, `DJANGO_CSRF_TRUSTED_ORIGINS`, interne Bind-Adresse, gemessene Caddy-Quell-IP, Cookie-Einstellungen und HSTS-Entscheidung | HTTPS, sichere Cookies und die Client-IP-Erkennung über die tatsächliche Proxy-Kette prüfen. [#133](https://github.com/STEImmo/STEImmo/issues/133), [#134](https://github.com/STEImmo/STEImmo/issues/134) |
+| Dateien | Media-Volume, Schreibrechte des Runtime-Benutzers, Static-Pfad, Größenlimits in Anwendung und Proxy sowie zulässige Dateitypen je Upload | Static-Datei öffentlich abrufen. Berechtigten Zugriff auf private Dateien sowie Ablehnung unberechtigter Abrufe und ungültiger Uploads prüfen. |
+| Feste Vorgaben | Anmeldesperre mit Schwelle und Dauer, Gültigkeitsdauer je Code, Sprache und Anwendungszeitzone | Freigegebene Werte mit Code und Produktionskonfiguration abgleichen. |
+| Erstzugang | Verfahren zur sicheren Übergabe, vorgesehene Rolle und Rechte des ersten Verwaltungskontos sowie Trennung von Produktion, Demo und Entwicklung | Anmeldung, MFA und Zugriff mit der vorgesehenen Rolle prüfen. Demo-Daten und Demo-Mailbetrieb separat prüfen. [#144](https://github.com/STEImmo/STEImmo/issues/144) |
+
+Die [Env-Vorlage](docker/.env.prod.example) ist die Referenz für Variablennamen. Die Produktionsdatei liegt unter `/srv/steimmo/shared/.env`. Technische Mail- und Sicherheitsvorgaben werden durch den Betrieb gepflegt. [#184](https://github.com/STEImmo/STEImmo/issues/184), [#196](https://github.com/STEImmo/STEImmo/issues/196)
+
+### Laufender Betrieb
+
+| Thema | Pflichtangaben und Nachweis |
+| --- | --- |
+| Backups | Verantwortliche Person, Rhythmus, geschütztes Sicherungsziel und Aufbewahrung für PostgreSQL und Media. Eigenständige Sicherungen zusätzlich zu den Volumes vorsehen. Für beide Datenquellen einen Restore in einer getrennten Testumgebung mit Datum und Ergebnis nachweisen. |
+| Rotation | Zuständigkeit, geschützter Ablageort und Ablauf für Änderungen an Konfiguration, Secrets und Zugangsdaten dokumentieren. |
+| Aufbewahrung | Fachlich freigegebene Vorgaben separat für Bewerbungen, Dokumente, Übergabeprotokolle und technische Logs festhalten. Fehlende Entscheidungen als offen führen. Automatische Löschung und automatischer Restore liegen außerhalb dieses Rollout-Auftrags. |
+| Benachrichtigungen | Erst nach Umsetzung und Freigabe von Ablauf, Erinnerungen und Verwaltungszusammenfassung den gemeinsamen Django-Management-Command einplanen. Dann Command und Argumente, Zuständigkeit, Takt, Zeitzone, Schutz vor parallelen Läufen, Vorschau ohne Versand und Fehlernachweis dokumentieren. Demo bleibt ohne echten Versand. [#200](https://github.com/STEImmo/STEImmo/issues/200), [#203](https://github.com/STEImmo/STEImmo/issues/203), [#204](https://github.com/STEImmo/STEImmo/issues/204) |
