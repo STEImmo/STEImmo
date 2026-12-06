@@ -664,6 +664,11 @@ class HandoverProtocolViewsTests(TestCase):
                         wohnung=self.wohnung,
                         person=self.person,
                         protokoll_typ=ProtokollTyp.MOVE_IN,
+                        uebergabe_status=UebergabeStatus.RENOVATED,
+                        abnahme_status=AbnahmeStatus.ACCEPTED,
+                        zaehlerstand_wasser_kalt=Decimal("1.00"),
+                        zaehlerstand_wasser_warm=Decimal("2.00"),
+                        zaehlerstand_heizung=Decimal("3.00"),
                         zaehlerstand_strom=Decimal("4.00"),
                     )
                     scope = f"edit:{protocol.pk}"
