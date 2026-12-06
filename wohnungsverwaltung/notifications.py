@@ -182,6 +182,9 @@ def _current(notice, application):
 
 
 def _message(notice, application):
+    from .viewings import BERLIN
+
+    context = f"Bewerbung von {application.person} für {application.wohnung}."
     if notice.kind.endswith("receipt"):
         stage = "Hauptbewerbung" if notice.kind == "main_receipt" else "Besichtigungsanfrage"
         return f"Eingang Ihrer {stage} bei STEImmo", (
@@ -192,15 +195,20 @@ def _message(notice, application):
         )
     if notice.kind in ("pre_task", "main_task"):
         action = "Hauptbewerbung prüfen" if notice.kind == "main_task" else "Neue Bewerbung prüfen"
+        step = (
+            "Prüfen Sie Angaben und Nachweise und entscheiden Sie über die Bewerbung."
+            if notice.kind == "main_task"
+            else "Prüfen Sie die Anfrage und planen Sie bei Eignung eine Besichtigung."
+        )
         return (
             action,
-            f"{action}. Die Verwaltung ist am Zug.\n\nGeschützter Vorgang: {notice.url}\n",
+            f"{context}\n{step}\n\nGeschützter Vorgang: {notice.url}\n",
         )
     event = notice.viewing_event
     if notice.kind == "viewing_response":
         if event.after.get("status") == "confirmed":
             action = "Terminzusage berücksichtigen"
-            detail = "Die Verwaltung berücksichtigt die Zusage zur geplanten Besichtigung."
+            detail = "Bereiten Sie die bestätigte Besichtigung vor."
         else:
             action = (
                 "Terminzusage zurückgezogen"
@@ -211,13 +219,18 @@ def _message(notice, application):
                 "Die Bewerbung bleibt aktiv. "
                 "Die Verwaltung prüft, ob ein neuer Termin zu planen ist."
             )
-        return action, f"{action}.\n{detail}\n\nGeschützter Vorgang: {notice.url}\n"
-    from .viewings import BERLIN
+        start = timezone.localtime(event.appointment.starts_at, BERLIN)
+        end = timezone.localtime(event.appointment.ends_at, BERLIN)
+        return action, (
+            f"{action}.\n{context}\nTermin: {start:%d.%m.%Y}, {start:%H:%M} bis {end:%H:%M} Uhr.\n"
+            f"{detail}\n\nGeschützter Vorgang: {notice.url}\n"
+        )
 
     appointment = event.appointment
     if notice.kind == "viewing_proposal":
         proposed = timezone.localtime(appointment.proposed_start, BERLIN)
         return "Neuer Alternativtermin für eine Besichtigung", (
+            f"{context}\n"
             f"Wunschdatum: {proposed:%d.%m.%Y}, Beginn: {proposed:%H:%M} Uhr (Europe/Berlin).\n"
             "Der Vorschlag ist keine verbindliche Buchung. Die Verwaltung ist am Zug.\n"
             f"Bewerbung prüfen und verbindlichen Termin planen: {notice.url}\n"
@@ -229,8 +242,18 @@ def _message(notice, application):
         if appointment.status != "cancelled"
         else "Der Termin entfällt. Den aktuellen Bewerbungsstatus finden Sie im Vorgang."
     )
-    return "Ihr Besichtigungstermin bei STEImmo", (
-        f"Besichtigung für {application.wohnung}\nDatum: {start:%d.%m.%Y}\n"
+    subject = (
+        "Ihr Besichtigungstermin wurde verschoben"
+        if notice.kind == "viewing_rescheduled"
+        else "Ihr Besichtigungstermin bei STEImmo"
+    )
+    intro = (
+        f"Ihre Besichtigung für {application.wohnung} wurde verschoben. Neuer Termin:"
+        if notice.kind == "viewing_rescheduled"
+        else f"Besichtigung für {application.wohnung}"
+    )
+    return subject, (
+        f"{intro}\nDatum: {start:%d.%m.%Y}\n"
         f"Beginn: {start:%H:%M} Uhr\nEnde: {end:%H:%M} Uhr\n"
         f"Status: {appointment.get_status_display()}\n{action}\n\n"
         f"Ihre Termine und Rückmeldung: {notice.url}\n"

@@ -55,9 +55,7 @@ class DecisionNotificationTests(TestCase):
 
     def assert_mail_link(self, message, url, label):
         self.assertIn(f"{label}: {url}", message.body)
-        html, mimetype = message.alternatives[0]
-        self.assertEqual(mimetype, "text/html")
-        self.assertIn(f'<a href="{url}">{label}</a>', html)
+        self.assertEqual(message.message().get_content_type(), "text/plain")
 
     def accept(self):
         self.client.force_login(self.employee)
@@ -96,7 +94,6 @@ class DecisionNotificationTests(TestCase):
         self.assertEqual(mail.outbox[0].to, [self.employee.email])
         sentence = "Test Person hat die Bewerbung zurückgezogen."
         self.assertIn(sentence, mail.outbox[0].body)
-        self.assertIn(sentence, mail.outbox[0].alternatives[0].content)
         detail_url = reverse(
             "wohnungsverwaltung:employee_application_detail", args=[self.application.pk]
         )
@@ -267,33 +264,40 @@ class DecisionNotificationTests(TestCase):
         deliver_decision_notification(DecisionNotification.objects.get().pk)
         self.assertEqual(mail.outbox, [])
 
-    def test_owner_change_during_render_prevents_delivery(self):
+    def test_owner_change_during_preparation_prevents_delivery(self):
         self.accept()
         notice = DecisionNotification.objects.get()
 
+        from .decision_notifications import _eligible_message
+
         def reassign(*args, **kwargs):
+            message = _eligible_message(*args, **kwargs)
             Person.objects.filter(pk=self.person.pk).update(user=self.other)
-            return "<p>Gerenderte Nachricht</p>"
+            return message
 
         with patch(
-            "wohnungsverwaltung.decision_notifications.render_to_string", side_effect=reassign
+            "wohnungsverwaltung.decision_notifications._eligible_message", side_effect=reassign
         ):
             deliver_decision_notification(notice.pk)
         notice.refresh_from_db()
         self.assertEqual(notice.status, DecisionNotification.Status.SUPPRESSED)
         self.assertEqual(mail.outbox, [])
 
-    def test_address_change_during_render_uses_current_account_address(self):
+    def test_address_change_during_preparation_uses_current_account_address(self):
         self.accept()
         notice = DecisionNotification.objects.get()
         address = "updated@example.test"
 
+        from .decision_notifications import _eligible_message
+
         def change_address(*args, **kwargs):
+            message = _eligible_message(*args, **kwargs)
             get_user_model().objects.filter(pk=self.applicant.pk).update(email=address)
-            return "<p>Gerenderte Nachricht</p>"
+            return message
 
         with patch(
-            "wohnungsverwaltung.decision_notifications.render_to_string", side_effect=change_address
+            "wohnungsverwaltung.decision_notifications._eligible_message",
+            side_effect=change_address,
         ):
             deliver_decision_notification(notice.pk)
         self.assertEqual(len(mail.outbox), 1)

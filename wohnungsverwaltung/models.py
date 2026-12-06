@@ -577,6 +577,7 @@ class Bewerbung(models.Model):
         ),
     )
     interest_withdrawn_at = models.DateTimeField(blank=True, null=True, editable=False)
+    assigned_on_acceptance = models.BooleanField(default=False, editable=False)
     income_proof = models.FileField(upload_to=income_proof_upload_path, blank=True)
     income_proof_original_name = models.CharField(max_length=255, blank=True, default="")
     identity_proof = models.FileField(upload_to=identity_proof_upload_path, blank=True)
@@ -654,6 +655,15 @@ class Bewerbung(models.Model):
             getattr(self, "latest_viewing_status", None), "Ohne Termin"
         )
 
+    @property
+    def contract_progress(self):
+        kinds = {event.kind for event in self.review_events.all()}
+        if ApplicationReviewEvent.Kind.CONTRACT_RETURN_RECORDED in kinds:
+            return ApplicationReviewEvent.Kind.CONTRACT_RETURN_RECORDED
+        if ApplicationReviewEvent.Kind.CONTRACT_SENT in kinds:
+            return ApplicationReviewEvent.Kind.CONTRACT_SENT
+        return None
+
     def get_applicant_next_step(self) -> str:
         if self.interest_withdrawn_at is not None:
             return "Für diese Bewerbung sind keine weiteren Schritte möglich."
@@ -664,10 +674,15 @@ class Bewerbung(models.Model):
         if hasattr(self, "rental"):
             return "Die Vermietung ist abgeschlossen. Ihre Vertragsunterlagen finden Sie im Konto."
         if self.accepted_at is not None and self.acceptance_eligible:
-            return (
-                "Die Verwaltung bearbeitet den Vertragsablauf "
-                "und informiert Sie über nächste Schritte."
-            )
+            progress = self.contract_progress
+            if progress == ApplicationReviewEvent.Kind.CONTRACT_RETURN_RECORDED:
+                return "Ihr Vertrag ist eingegangen. Die Verwaltung schließt die Vermietung ab."
+            if progress == ApplicationReviewEvent.Kind.CONTRACT_SENT:
+                return (
+                    "Bitte prüfen und unterschreiben Sie den Mietvertrag. "
+                    "Laden Sie ihn anschließend als PDF in Ihrer Hauptbewerbung hoch."
+                )
+            return "Die Verwaltung bereitet den Mietvertrag vor. Bitte warten Sie auf die E-Mail."
         if self.submitted_at is not None:
             return (
                 "Bitte warten Sie auf die Rückmeldung des Mitarbeiters. "
@@ -702,7 +717,11 @@ class Bewerbung(models.Model):
             or hasattr(self, "rental")
         ):
             return "Abgeschlossen / keine offene Aktion"
-        if self.submitted_at is not None or self.accepted_at is not None:
+        if self.accepted_at is not None and self.acceptance_eligible:
+            if self.contract_progress == ApplicationReviewEvent.Kind.CONTRACT_SENT:
+                return "Bewerber"
+            return "Verwaltung"
+        if self.submitted_at is not None:
             return "Verwaltung"
         if self.submitted_at is None and self.main_application_unlocked:
             return "Bewerber"
@@ -712,6 +731,13 @@ class Bewerbung(models.Model):
         return "Verwaltung"
 
     def get_employee_next_step(self):
+        if self.accepted_at and self.acceptance_eligible and not hasattr(self, "rental"):
+            progress = self.contract_progress
+            if progress == ApplicationReviewEvent.Kind.CONTRACT_RETURN_RECORDED:
+                return "Prüfen Sie den zurückgesandten Vertrag und schließen Sie die Vermietung ab."
+            if progress == ApplicationReviewEvent.Kind.CONTRACT_SENT:
+                return "Warten Sie auf den unterschriebenen Vertrag und erfassen Sie den Rücklauf."
+            return "Bereiten Sie den Mietvertrag vor und senden Sie ihn an den Bewerber."
         if self.accepted_at or self.interest_withdrawn_at or self.status != BewerbungStatus.OPEN:
             return self.get_applicant_next_step()
         from .dashboard import STEP_LABELS, application_rows
@@ -742,10 +768,18 @@ class Rental(models.Model):
     objects = RentalQuerySet.as_manager()
 
 
+class ReturnedRentalContract(models.Model):
+    application = models.OneToOneField(
+        Bewerbung, on_delete=models.CASCADE, related_name="returned_contract"
+    )
+    pdf = models.BinaryField()
+
+
 class ApplicationReviewEvent(models.Model):
     class Kind(models.TextChoices):
         PRIORITY_CHANGED = "priority_changed", "Priorität geändert"
         ELIGIBILITY_APPROVED = "eligibility_approved", "Einzelfall freigegeben"
+        UNIT_RENTED_DECLINED = "unit_rented_declined", "Wohnung anderweitig vermietet"
         OCCUPANCY_DECLINED = "occupancy_declined", "Wegen Belegungsgrenze abgelehnt"
         MAIN_UNLOCKED = "main_unlocked", "Main-Bewerbung freigeschaltet"
         INVITATION_SENT = "invitation_sent", "Einladung per E-Mail versendet"
@@ -753,6 +787,7 @@ class ApplicationReviewEvent(models.Model):
         INVITATION_FAILED = "invitation_failed", "Einladungsversand fehlgeschlagen"
         ACCEPTED = "accepted", "Bewerbung angenommen"
         CONTRACT_SENT = "contract_sent", "Mietvertrag zum Versand übergeben"
+        CONTRACT_RETURN_RECORDED = "contract_return_recorded", "Vertragsrücklauf erfasst"
         CONTRACT_FAILED = "contract_failed", "Mietvertragsversand fehlgeschlagen"
 
     review_event_id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)

@@ -41,3 +41,21 @@ Das Ergebnis beschreibt die
 Übergabe an das Mail-Backend, eine Bestätigung der Zustellung gibt es dabei
 nicht. Nach einem Fehler kann ein Mitarbeiter die Datei erneut zum Versand
 auswählen. Jeder ausdrücklich ausgelöste Versand ist ein eigener Versuch.
+
+Ein erfolgreicher Versand wird anhand des gespeicherten Versandereignisses im
+Abschnitt „Annahme und Mietvertrag“ mit Zeitpunkt angezeigt. Für diese Bewerbung
+wird das Versandformular ausgeblendet. Die Anwendung prüft das Ereignis auch
+beim Absenden unter der Bewerbungssperre. Fehlgeschlagene Versuche bleiben
+erneut ausführbar.
+
+Die Anzeige des nächsten Schritts folgt dem dokumentierten Vertragsstand. Nach
+Annahme bereitet die Verwaltung den Vertrag vor. Nach dem Versand wartet die
+Verwaltung auf den unterschriebenen Rücklauf. Sobald dieser erfasst ist, liegt
+der nächste Schritt wieder bei der Verwaltung.
+
+Bewerber können nach dokumentiertem Versand den unterschriebenen Vertrag einmal
+in ihrer eigenen Hauptbewerbung einreichen. Der Upload nutzt dieselbe Prüfung
+für unverschlüsselte PDF-Dateien bis 5 MiB wie der Versand. Die Anwendung
+speichert das PDF geschützt in der Datenbank und erfasst den Rücklauf in
+derselben Transaktion. Verwaltungskonten laden das PDF aus der Bewerbungsdetailseite
+herunter. Der Verwaltungshinweis enthält nur den Vorgangslink.

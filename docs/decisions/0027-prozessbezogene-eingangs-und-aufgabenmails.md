@@ -17,9 +17,9 @@ gegebenenfalls nötige neue Planung. Die Bewerbung bleibt aktiv. Der handelnde
 Bewerber erhält keine weitere Antwortbestätigung. Alternativvorschläge behalten
 genau ihren bestehenden Versandweg aus #148.
 
-Ein dokumentierter Vertragsrücklauf existiert im aktuellen Modell nicht. Annahme,
-Vertragsversand, Download und Vermietungsabschluss gelten nicht als Rücklauf. Es
-wird dafür kein Ereignis und kein neuer Vertragsworkflow erzeugt.
+Ein Vertragsrücklauf wird von der Verwaltung ausdrücklich erfasst. Annahme,
+Vertragsversand, Download und Vermietungsabschluss sind eigene Ereignisse.
+Der Verwaltungshinweis ist in ADR 0028 beschrieben.
 
 ## Empfänger und Einstellungen
 

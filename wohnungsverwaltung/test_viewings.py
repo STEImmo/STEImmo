@@ -321,6 +321,8 @@ class ViewingTests(TestCase):
         appointment.refresh_from_db()
         self.assertEqual(appointment.status, "planned")
         self.assertEqual(len(mail.outbox), 2)
+        self.assertIn("wurde verschoben", mail.outbox[-1].subject)
+        self.assertIn("wurde verschoben", mail.outbox[-1].body)
         self.client.force_login(self.user)
         self.post(self.response_url(appointment), {"action": "decline", "version": old_version})
         appointment.refresh_from_db()
