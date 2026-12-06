@@ -33,6 +33,7 @@ Bei einer bestehenden Installation die vorhandene Datei bearbeiten. Den Kopierbe
 | `DJANGO_EMAIL_HOST`, `DJANGO_EMAIL_PORT`, `DJANGO_EMAIL_USE_TLS` | SMTP-Server, Port und TLS gemäß Anbieter. |
 | `DJANGO_EMAIL_HOST_USER`, `DJANGO_EMAIL_HOST_PASSWORD`, `DJANGO_DEFAULT_FROM_EMAIL` | Relay-Zugang gemäß Anbieter und freigegebener Standardabsender. |
 | `DJANGO_CALLBACK_RECIPIENTS` | Empfänger für Rückrufwünsche. Vor Aktivierung der Funktion konfigurieren. |
+| `DJANGO_DECISION_NOTIFICATION_ORIGIN` | Für den Erinnerungsversand erforderlich. Öffentlicher HTTPS-Ursprung ohne Pfad, etwa `https://steimmo-projekt-page.justus.software`. |
 
 ## 3. DNS, Caddy und Proxy-Vertrauen einrichten
 
@@ -79,3 +80,17 @@ Die [Env-Vorlage](docker/.env.prod.example) ist die Referenz für Variablennamen
 | Rotation | Zuständigkeit, geschützter Ablageort und Ablauf für Änderungen an Konfiguration, Secrets und Zugangsdaten dokumentieren. |
 | Aufbewahrung | Fachlich freigegebene Vorgaben separat für Bewerbungen, Dokumente, Übergabeprotokolle und technische Logs festhalten. Fehlende Entscheidungen als offen führen. Automatische Löschung und automatischer Restore liegen außerhalb dieses Rollout-Auftrags. |
 | Benachrichtigungen | Erst nach Umsetzung und Freigabe von Ablauf, Erinnerungen und Verwaltungszusammenfassung den gemeinsamen Django-Management-Command einplanen. Dann Command und Argumente, Zuständigkeit, Takt, Zeitzone, Schutz vor parallelen Läufen, Vorschau ohne Versand und Fehlernachweis dokumentieren. Demo bleibt ohne echten Versand. [#200](https://github.com/STEImmo/STEImmo/issues/200), [#203](https://github.com/STEImmo/STEImmo/issues/203), [#204](https://github.com/STEImmo/STEImmo/issues/204) |
+
+### Erinnerungsversand prüfen und freigeben
+
+Im Webcontainer des Produktionsstacks zuerst die Vorschau ausführen. Sie versendet keine E-Mails.
+
+```bash
+python manage.py remind_open_steps
+```
+
+Für Links in den E-Mails setzt der Betrieb `DJANGO_DECISION_NOTIFICATION_ORIGIN` in `/srv/steimmo/shared/.env` auf den öffentlichen HTTPS-Ursprung und übernimmt die aktualisierte Umgebung beim nächsten freigegebenen Release. Der Versand erfordert außerdem einen aktiven SMTP-Zugang. Erst nach Betriebsfreigabe den Versand ausführen und den regelmäßigen Lauf einrichten.
+
+```bash
+python manage.py remind_open_steps --send
+```
