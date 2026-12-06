@@ -1,10 +1,30 @@
 from django.urls import path
 
-from . import views
+from . import assignment_views, settings_views, views
 
 app_name = "verwaltung"
 
 urlpatterns = [
+    path("einstellungen/mail/", settings_views.mail_settings, name="mail_settings"),
+    path("einstellungen/mail/test/", settings_views.test_mail, name="test_mail"),
+    path("einstellungen/", settings_views.global_settings, name="global_settings"),
+    path(
+        "wohnungen/<uuid:wohnung_id>/personen/",
+        assignment_views.wohnung_personen,
+        name="wohnung_personen",
+    ),
+    path(
+        "wohnungen/<uuid:wohnung_id>/personen/<uuid:person_id>/",
+        assignment_views.person_assignment,
+        name="person_assignment",
+    ),
+    path("", views.employee_dashboard, name="dashboard"),
+    path("wohnungen/<uuid:wohnung_id>/fotos/", views.apartment_photos, name="apartment_photos"),
+    path(
+        "wohnungen/<uuid:wohnung_id>/fotos/<uuid:photo_id>/loeschen/",
+        views.apartment_photo_delete,
+        name="apartment_photo_delete",
+    ),
     path("benutzer/", views.user_account_list, name="user_account_list"),
     path("benutzer/neu/", views.user_account_create, name="user_account_create"),
     path("benutzer/<int:user_id>/", views.user_account_edit, name="user_account_edit"),

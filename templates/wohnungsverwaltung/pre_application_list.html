@@ -1,32 +1,65 @@
-{% extends "base.html" %}
-
-{% block title %}Meine Pre-Bewerbungen – STEImmo{% endblock %}
-
-{% block content %}
-<section class="uk-section">
-    <div class="uk-container uk-container-small">
-        <div class="uk-flex uk-flex-between uk-flex-middle uk-flex-wrap uk-grid-small" uk-grid>
-            <div><h1 class="uk-heading-medium">Meine Pre-Bewerbungen</h1></div>
-            <div>
-                {% if has_open_application %}
-                    <button class="uk-button uk-button-default" type="button" disabled>Neue Pre-Bewerbung</button>
-                    <p class="uk-text-meta uk-margin-small-top">Sie haben bereits eine offene Pre-Bewerbung.</p>
-                {% else %}
-                    <a class="uk-button uk-button-primary" href="{% url 'wohnungsverwaltung:pre_application_create' %}">Neue Pre-Bewerbung</a>
-                {% endif %}
-            </div>
-        </div>
-        {% for application in applications %}
-            <article class="uk-card uk-card-default uk-card-body uk-margin-top">
-                <span class="uk-label">{{ application.get_status_display }}</span>
-                <h2 class="uk-card-title">{{ application.wohnung }}</h2>
-                <p>{{ application.personenanzahl }} Person{{ application.personenanzahl|pluralize:"en" }} im Haushalt</p>
-            </article>
-        {% empty %}
-            <div class="uk-alert-primary uk-margin-top" uk-alert>
-                <p>Sie haben noch keine Pre-Bewerbung abgegeben.</p>
-            </div>
-        {% endfor %}
-    </div>
-</section>
+{% extends "wohnungsverwaltung/application_base.html" %}
+{% block title %}Meine Bewerbungen – STE Immobilien eGbR{% endblock %}
+{% block application_heading %}Meine Bewerbungen{% endblock %}
+{% block application_intro %}Ihr aktueller Stand und der nächste Schritt – an einem Ort.{% endblock %}
+{% block application_progress %}{% include "wohnungsverwaltung/_application_progress.html" with application=active_application %}{% endblock %}
+{% block application_actions %}
+{% if active_application %}<button class="uk-button uk-button-default" type="button" disabled>Neue Bewerbung</button><p class="uk-text-meta uk-margin-small-top">Sie haben bereits eine offene Bewerbung.</p>
+{% else %}<a class="uk-button uk-button-primary" href="{% url 'wohnungsverwaltung_public:apartment_search' %}">Neue Bewerbung</a>{% endif %}
+{% endblock %}
+{% block application_content %}
+{% for application in applications %}
+<article id="application-{{ application.pk }}" class="uk-card uk-card-default uk-card-body application-summary application-card uk-margin-bottom" data-state="{% if application.status != 'open' or application.interest_withdrawn_at %}beendet{% elif not application.main_application_unlocked %}warten{% endif %}">
+    <div class="application-summary-top"><div><p class="application-eyebrow">Ihre Wunschwohnung</p><h2>{{ application.wohnung }}</h2></div><span class="uk-label{% if application.status == 'declined' or application.status == 'blocked' %} uk-label-danger{% endif %}">{{ application.get_applicant_status_display }}</span></div>
+    <p class="uk-text-meta">{{ application.personenanzahl }} Person{{ application.personenanzahl|pluralize:"en" }} im Haushalt</p>
+    {% include "wohnungsverwaltung/_application_acceptance_notice.html" with application=application only %}
+    {% for event in application.occupancy_decline_events %}
+        {% include "partials/_status_notice.html" with notice_tone="danger" notice_label="Bewerbung abgelehnt" notice_title="Die Haushaltsgröße überschreitet die Personenhöchstzahl" notice_message="Diese Bewerbung wurde automatisch abgelehnt, weil die angegebene Haushaltsgröße die zum Entscheidungszeitpunkt geltende Personenhöchstzahl für diese Wohnung überschritten hat." notice_next=application.get_applicant_next_step only %}
+    {% endfor %}
+    <div class="application-next-step"><span uk-icon="arrow-right" aria-hidden="true"></span><div><strong>Ihr nächster Schritt</strong><p>Nächster Akteur: {{ application.get_next_actor_display }}</p><p>{{ application.get_applicant_next_step }}</p></div></div>
+    {% for appointment in application.viewings.all %}
+        <section class="uk-margin">
+            {% include "wohnungsverwaltung/_viewing_summary.html" with appointment=appointment applicant_view=True only %}
+            {% if appointment.can_respond and application.status == "open" and not application.interest_withdrawn_at %}
+                <form method="post" action="{% url 'wohnungsverwaltung:applicant_viewing_response' application.pk appointment.pk %}">
+                    {% csrf_token %}
+                    <input type="hidden" name="version" value="{{ appointment.version }}">
+                    <div class="uk-flex uk-flex-wrap uk-grid-small" uk-grid>
+                        {% if appointment.status == "planned" %}<div><button type="submit" class="uk-button uk-button-primary" name="action" value="confirm">Termin zusagen</button></div>{% endif %}
+                        <div><a class="uk-button uk-button-default" href="#viewing-decline-{{ appointment.pk }}" uk-toggle>{% if appointment.status == "confirmed" %}Terminzusage zurückziehen{% else %}Termin absagen{% endif %}</a></div>
+                    </div>
+                </form>
+                <div id="viewing-decline-{{ appointment.pk }}" uk-modal aria-labelledby="viewing-decline-title-{{ appointment.pk }}">
+                    <div class="uk-modal-dialog uk-modal-body">
+                        <h2 class="uk-modal-title" id="viewing-decline-title-{{ appointment.pk }}">{% if appointment.status == "confirmed" %}Terminzusage zurückziehen{% else %}Termin absagen{% endif %}</h2>
+                        <p>{% if appointment.status == "confirmed" %}Möchten Sie Ihre Terminzusage wirklich zurückziehen?{% else %}Möchten Sie diesen Termin wirklich absagen?{% endif %}</p>
+                        <p>Ihre Bewerbung bleibt aktiv. Nach drei eigenen Terminabsagen können Sie einen Alternativtermin vorschlagen. Zurückgezogene Zusagen zählen ebenfalls.</p>
+                        <form method="post" action="{% url 'wohnungsverwaltung:applicant_viewing_response' application.pk appointment.pk %}">
+                            {% csrf_token %}
+                            <input type="hidden" name="version" value="{{ appointment.version }}">
+                            <input type="hidden" name="action" value="decline">
+                            <div class="uk-flex uk-flex-wrap uk-grid-small" uk-grid>
+                                <div><button type="button" class="uk-button uk-button-default uk-modal-close">Abbrechen</button></div>
+                                <div><button type="submit" class="uk-button uk-button-primary">{% if appointment.status == "confirmed" %}Terminzusage zurückziehen{% else %}Termin absagen{% endif %}</button></div>
+                            </div>
+                        </form>
+                    </div>
+                </div>
+                <p class="uk-text-meta">Eine Terminabsage beendet Ihre Bewerbung nicht. Ein neuer Termin wird durch die Verwaltung vergeben.</p>
+            {% endif %}
+            {% include "wohnungsverwaltung/_viewing_proposal_summary.html" with appointment=appointment only %}
+            {% if appointment.can_propose %}
+                <a class="uk-button uk-button-default" href="{% url 'wohnungsverwaltung:applicant_viewing_proposal' application.pk appointment.pk %}">{% if appointment.proposed_start %}Alternativtermin ändern{% else %}Alternativtermin vorschlagen{% endif %}</a>
+            {% endif %}
+        </section>
+    {% endfor %}
+    {% if application.status == "open" and not application.interest_withdrawn_at and application.viewings.all %}
+        <p class="uk-text-meta">Einen Alternativtermin können Sie nach drei eigenen Terminabsagen vorschlagen. Zurückgezogene Zusagen zählen ebenfalls; Absagen durch die Verwaltung zählen nicht.</p>
+    {% endif %}
+    {% if application.main_application_accessible %}<a class="uk-button {% if application.submitted_at %}uk-button-default{% else %}uk-button-primary{% endif %}" href="{% url 'wohnungsverwaltung:main_application_status' application.pk %}">{% if application.submitted_at %}Eingereichte Unterlagen ansehen{% else %}Bewerbung vervollständigen{% endif %}</a>
+    {% elif application.status == 'open' and not application.interest_withdrawn_at %}<p class="uk-text-meta uk-margin-remove-bottom">Die Hauptbewerbung folgt nach Besichtigung und Freigabe.</p>{% endif %}
+</article>
+{% empty %}
+<article class="uk-card uk-card-default uk-card-body application-empty"><span class="application-empty-icon" uk-icon="icon: home; ratio: 2" aria-hidden="true"></span><h2>Noch keine Bewerbung</h2><p>Sie haben noch keine Bewerbung abgegeben.</p><p>Entdecken Sie verfügbare Wohnungen und fragen Sie bei Ihrer Wunschwohnung eine Besichtigung an.</p><a class="uk-button uk-button-primary" href="{% url 'wohnungsverwaltung_public:apartment_search' %}">Wohnungen finden</a></article>
+{% endfor %}
 {% endblock %}

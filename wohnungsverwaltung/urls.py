@@ -1,12 +1,56 @@
 from django.urls import path
 
-from . import views
+from . import export_views, views
 
 app_name = "wohnungsverwaltung"
 
 urlpatterns = [
+    path(
+        "mietvertrag/<uuid:application_id>/",
+        views.tenant_rental_contract,
+        name="tenant_rental_contract",
+    ),
+    path("meine/", export_views.handover_protocol_mine, name="handover_protocol_mine"),
+    path(
+        "<uuid:protocol_id>/abschluss/",
+        export_views.handover_protocol_finalize,
+        name="handover_protocol_finalize",
+    ),
+    path(
+        "<uuid:protocol_id>/pdf/", export_views.handover_protocol_pdf, name="handover_protocol_pdf"
+    ),
+    path(
+        "<uuid:protocol_id>/pdf/erstellen/",
+        export_views.handover_protocol_pdf_create,
+        name="handover_protocol_pdf_create",
+    ),
     path("bewerbung/meine/", views.pre_application_list, name="pre_application_list"),
+    path(
+        "bewerbungen/mitarbeiter/<uuid:application_id>/besichtigungen/neu/",
+        views.employee_viewing_create,
+        name="employee_viewing_create",
+    ),
+    path(
+        "bewerbungen/mitarbeiter/<uuid:application_id>/besichtigungen/<uuid:appointment_id>/",
+        views.employee_viewing_update,
+        name="employee_viewing_update",
+    ),
+    path(
+        "bewerbungen/mitarbeiter/<uuid:application_id>/besichtigungen/<uuid:appointment_id>/versand/",
+        views.employee_viewing_resend,
+        name="employee_viewing_resend",
+    ),
+    path(
+        "bewerbung/<uuid:application_id>/besichtigungen/<uuid:appointment_id>/antwort/",
+        views.applicant_viewing_response,
+        name="applicant_viewing_response",
+    ),
     path("bewerbung/neu/", views.pre_application_create, name="pre_application_create"),
+    path(
+        "bewerbung/<uuid:application_id>/besichtigungen/<uuid:appointment_id>/alternativtermin/",
+        views.applicant_viewing_proposal,
+        name="applicant_viewing_proposal",
+    ),
     path(
         "bewerbung/neu/<uuid:unit_id>/",
         views.pre_application_create,
@@ -16,6 +60,81 @@ urlpatterns = [
         "bewerbung/vorschau/",
         views.pre_application_preview,
         name="pre_application_preview",
+    ),
+    path(
+        "bewerbung/<uuid:application_id>/main/",
+        views.main_application_status,
+        name="main_application_status",
+    ),
+    path(
+        "bewerbung/<uuid:application_id>/nachweise/<str:document_type>/",
+        views.applicant_application_document,
+        name="applicant_application_document",
+    ),
+    path(
+        "bewerbung/<uuid:application_id>/nachweise/datei/<uuid:proof_id>/",
+        views.applicant_application_proof_download,
+        name="applicant_application_proof_download",
+    ),
+    path(
+        "bewerbung/<uuid:application_id>/zurueckziehen/",
+        views.application_withdraw,
+        name="application_withdraw",
+    ),
+    path(
+        "bewerbungen/mitarbeiter/",
+        views.employee_application_list,
+        name="employee_application_list",
+    ),
+    path(
+        "bewerbungen/mitarbeiter/<uuid:application_id>/",
+        views.employee_application_detail,
+        name="employee_application_detail",
+    ),
+    path(
+        "bewerbungen/mitarbeiter/<uuid:application_id>/prioritaet/",
+        views.employee_application_priority_update,
+        name="employee_application_priority_update",
+    ),
+    path(
+        "bewerbungen/mitarbeiter/<uuid:application_id>/annehmen/",
+        views.employee_application_accept,
+        name="employee_application_accept",
+    ),
+    path(
+        "bewerbungen/mitarbeiter/<uuid:application_id>/mietvertrag/",
+        views.employee_application_send_contract,
+        name="employee_application_send_contract",
+    ),
+    path(
+        "bewerbungen/mitarbeiter/<uuid:application_id>/vermietung-abschliessen/",
+        views.employee_rental_complete,
+        name="employee_rental_complete",
+    ),
+    path(
+        "bewerbungen/mitarbeiter/<uuid:application_id>/einzelfall-freigeben/",
+        views.employee_application_suitability_approve,
+        name="employee_application_suitability_approve",
+    ),
+    path(
+        "bewerbungen/mitarbeiter/<uuid:application_id>/main-einladen/",
+        views.employee_application_invite,
+        name="employee_application_invite",
+    ),
+    path(
+        "bewerbungen/mitarbeiter/<uuid:application_id>/einladung-erneut-senden/",
+        views.employee_application_invitation_resend,
+        name="employee_application_invitation_resend",
+    ),
+    path(
+        "bewerbungen/mitarbeiter/<uuid:application_id>/nachweise/<str:document_type>/",
+        views.employee_application_document,
+        name="employee_application_document",
+    ),
+    path(
+        "bewerbungen/mitarbeiter/<uuid:application_id>/nachweise/datei/<uuid:proof_id>/",
+        views.employee_application_proof_download,
+        name="employee_application_proof_download",
     ),
     path("", views.handover_protocol_list, name="handover_protocol_list"),
     path("neu/", views.handover_protocol_create, name="handover_protocol_create"),
@@ -76,7 +195,7 @@ urlpatterns = [
     ),
     path(
         "<uuid:protocol_id>/bestaetigen/",
-        views.handover_protocol_confirm,
+        export_views.handover_protocol_confirm,
         name="handover_protocol_confirm",
     ),
     path("<uuid:protocol_id>/", views.handover_protocol_detail, name="handover_protocol_detail"),

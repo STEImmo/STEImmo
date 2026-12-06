@@ -1,0 +1,140 @@
+{% extends "base.html" %}
+{% load static %}
+
+{% block title %}Bewerbungen – STE Immobilien eGbR{% endblock %}
+
+{% block extra_js %}
+<script src="{% static 'js/application-row-navigation.js' %}" defer></script>
+{% endblock %}
+
+{% block content %}
+<section class="uk-section management-page">
+    <div class="uk-container">
+        {% include "wohnungsverwaltung/_workspace_navigation.html" with area="management" %}
+        {% if unit %}
+            <div data-table-filter-fragment="application-breadcrumb">
+                <ul class="uk-breadcrumb">
+                    <li><a href="{{ application_index_url }}">Bewerbungen je Wohnung</a></li>
+                    <li><span>{{ unit }}</span></li>
+                </ul>
+            </div>
+            <h1 class="uk-heading-small">Bewerbungen</h1>
+            <h2 class="uk-h3">{{ unit }}</h2>
+
+            {% if requirements_open %}
+                {% url 'verwaltung:wohnung_edit' unit.pk as requirements_url %}
+                {% include "partials/_status_notice.html" with notice_label="Anforderungen offen" notice_title="Auswahlkriterien noch nicht vollständig" notice_message="Für diese Wohnung sind die Auswahlkriterien noch nicht vollständig eingerichtet. Es werden keine Bewerbungen anhand fehlender Kriterien ausgeschlossen." notice_primary_url=requirements_url notice_primary_label="Auswahlkriterien bearbeiten" only %}
+            {% endif %}
+
+            <nav aria-label="Bewerbungsansichten" data-table-filter-fragment="application-segments"><ul class="uk-tab">
+                <li class="{% if segment == 'matching' %}uk-active{% endif %}">
+                    <a id="application-segment-matching" data-application-segment="matching" href="{% querystring filter_query segment='matching' page=None %}" {% if segment == 'matching' %}aria-current="page"{% endif %}>Passend</a>
+                </li>
+                <li class="{% if segment == 'review' %}uk-active{% endif %}">
+                    <a id="application-segment-review" data-application-segment="review" href="{% querystring filter_query segment='review' page=None %}" {% if segment == 'review' %}aria-current="page"{% endif %}>Einzelfallprüfung</a>
+                </li>
+                <li class="{% if segment == 'all' %}uk-active{% endif %}">
+                    <a id="application-segment-all" data-application-segment="all" href="{% querystring filter_query segment='all' page=None %}" {% if segment == 'all' %}aria-current="page"{% endif %}>Alle Bewerbungen</a>
+                </li>
+            </ul></nav>
+
+            <form id="application-search-filter-form" data-table-filter-form method="get" class="management-panel uk-card uk-card-default uk-card-body uk-margin-bottom">
+                {% for name, value in inline_hidden_values %}<input type="hidden" name="{{ name }}" value="{{ value }}">{% endfor %}
+                <div class="uk-grid-small uk-child-width-1-2@s" uk-grid>
+                    <div>{% include "wohnungsverwaltung/_form_field.html" with field=filters.q only %}</div>
+                    <div>{% include "wohnungsverwaltung/_form_field.html" with field=filters.sort only %}</div>
+                </div>
+            </form>
+            {% include "wohnungsverwaltung/_table_filter_summary.html" with application_filters=True %}
+
+            <p class="uk-text-meta" data-table-filter-fragment="application-count">
+                {{ page_obj.paginator.count }} Bewerbung{{ page_obj.paginator.count|pluralize:"en" }}
+                · {% if filters.cleaned_data.sort == 'priority' %}Priorität zuerst{% else %}Neueste Bewerbungen zuerst{% endif %}
+            </p>
+            <div class="management-table">
+                <table class="application-table uk-table uk-table-divider" role="table">
+                    <caption class="uk-text-left">Bewerbungen für {{ unit }}</caption>
+                    <thead role="rowgroup">
+                        <tr role="row">
+                            <th scope="col" role="columnheader">{% include "wohnungsverwaltung/_table_filter_dropdown.html" with group=filter_groups.applicant only %}</th>
+                            <th scope="col" role="columnheader">{% include "wohnungsverwaltung/_table_filter_dropdown.html" with group=filter_groups.status only %}</th>
+                            <th scope="col" role="columnheader">{% include "wohnungsverwaltung/_table_filter_dropdown.html" with group=filter_groups.main only %}</th>
+                            <th scope="col" role="columnheader">{% include "wohnungsverwaltung/_table_filter_dropdown.html" with group=filter_groups.viewing only %}</th>
+                            <th scope="col" role="columnheader">{% include "wohnungsverwaltung/_table_filter_dropdown.html" with group=filter_groups.created only %}</th>
+                        </tr>
+                    </thead>
+                    <tbody role="rowgroup" data-table-filter-fragment="table-body">
+                        {% for application in applications %}
+                            {% include "wohnungsverwaltung/_employee_application_row.html" %}
+                        {% empty %}
+                            <tr><td colspan="5" class="application-empty-state">
+                                {% if unit_application_count == 0 %}
+                                    Für diese Wohnung liegen noch keine Bewerbungen vor.
+                                {% else %}
+                                    Keine Bewerbungen für die aktuelle Ansicht und Filterauswahl.
+                                    <a data-table-filter-navigation href="{{ reset_filters_url }}">Alle Filter zurücksetzen</a>.
+                                    {% if segment != 'all' %}<a href="{% querystring filter_query segment='all' page=None %}">Alle Bewerbungen ansehen</a>.{% endif %}
+                                {% endif %}
+                            </td></tr>
+                        {% endfor %}
+                    </tbody>
+                </table>
+            </div>
+            <div data-table-filter-fragment="pagination">
+            {% if page_obj.has_other_pages %}
+                <nav aria-label="Seiten der Bewerbungen">
+                    <ul class="uk-pagination uk-flex-center uk-flex-middle">
+                        {% if page_obj.has_previous %}
+                            <li><a href="{% querystring filter_query page=page_obj.previous_page_number %}">Zurück</a></li>
+                        {% endif %}
+                        <li class="uk-active"><span aria-current="page">Seite {{ page_obj.number }} von {{ page_obj.paginator.num_pages }}</span></li>
+                        {% if page_obj.has_next %}
+                            <li><a href="{% querystring filter_query page=page_obj.next_page_number %}">Weiter</a></li>
+                        {% endif %}
+                    </ul>
+                </nav>
+            {% endif %}
+            </div>
+
+        {% else %}
+            <h1 class="uk-heading-small">Bewerbungen je Wohnung</h1>
+            <p>Wählen Sie eine Wohnung, um ihre Bewerbungen anzusehen.</p>
+            {% include "wohnungsverwaltung/_table_filter_summary.html" %}
+            <div class="management-table uk-overflow-auto" tabindex="0" role="region" aria-label="Wohnungen und Bewerbungen">
+                <table class="uk-table uk-table-responsive workspace-table uk-table-divider uk-table-middle uk-table-small">
+                    <thead><tr>
+                        <th scope="col">{% include "wohnungsverwaltung/_table_filter_dropdown.html" with group=filter_groups.apartment only %}</th>
+                        <th scope="col">{% include "wohnungsverwaltung/_table_filter_dropdown.html" with group=filter_groups.application_count only %}</th>
+                        <th scope="col">Aktion</th>
+                    </tr></thead>
+                    <tbody data-table-filter-fragment="table-body">
+                {% for unit in units %}
+                    <tr>
+                        <th scope="row" data-label="Wohnung">
+                            Wohnung {{ unit.display_number }}
+                            {% if unit.max_occupants is None or unit.pet_review_required is None %}
+                                <div><span class="uk-label uk-label-warning">Anforderungen offen</span></div>
+                            {% endif %}
+                        </th>
+                        <td data-label="Bewerbungen">{{ unit.application_count }} Bewerbung{{ unit.application_count|pluralize:"en" }}</td>
+                        <td data-label="Aktion">
+                            <a class="uk-button uk-button-default uk-button-small" href="{% if workflow %}{% querystring filter_query wohnung=unit.pk segment='all' page=None %}{% else %}?wohnung={{ unit.pk }}{% endif %}"
+                               aria-label="Bewerbungen für {{ unit }} ansehen">Bewerbungen ansehen</a>
+                        </td>
+                    </tr>
+                {% empty %}
+                    <tr><td colspan="3" class="uk-text-muted">
+                        {% if inventory_exists %}
+                            Keine Wohnungen für diese Filterauswahl. <a data-table-filter-navigation href="{{ reset_filters_url }}">Alle Filter zurücksetzen</a>
+                        {% else %}
+                            Es sind noch keine Wohnungen angelegt.
+                        {% endif %}
+                    </td></tr>
+                {% endfor %}
+                    </tbody>
+                </table>
+            </div>
+        {% endif %}
+    </div>
+</section>
+{% endblock %}

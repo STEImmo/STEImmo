@@ -50,8 +50,8 @@ class ManagementViewTests(TestCase):
             "kaltmiete": "650.00",
             "warmmiete": "790.00",
             "kaution": "1300.00",
-            "barrierefrei": "on",
             "status": WohnungStatus.FREE,
+            "requirements_version": "1",
             "zaehlernummer_wasser_kalt": "KW-1",
             "zaehlernummer_wasser_warm": "WW-2",
             "zaehlernummer_heizung": "HZ-3",
@@ -68,6 +68,111 @@ class ManagementViewTests(TestCase):
         response = self.client.get(url)
 
         self.assertRedirects(response, f"{reverse('login')}?next={url}")
+
+    def test_employee_can_save_optional_public_apartment_details(self):
+        self.client.force_login(self.employee_user)
+        payload = self.wohnung_payload() | {
+            "description": "Wohnung im umgebauten Bestandsgebäude.",
+            "equipment": "Balkon\nAbstellraum",
+            "heating_type": "Fernwärme",
+            "energy_information": "Energieangaben laut vorliegendem Nachweis.",
+            "planned_move_in": "Voraussichtlich März 2027",
+        }
+        response = self.client.post(reverse("verwaltung:wohnung_create"), payload)
+        self.assertEqual(response.status_code, 302)
+        unit = Wohnung.objects.get(wohnungsnummer="17")
+        for name in (
+            "description",
+            "equipment",
+            "heating_type",
+            "energy_information",
+            "planned_move_in",
+        ):
+            self.assertEqual(getattr(unit, name), payload[name])
+
+    def test_stale_apartment_form_cannot_overwrite_newer_selection_requirements(self):
+        self.client.force_login(self.employee_user)
+        wohnung = Wohnung.objects.create(
+            gebaeudenummer="B",
+            wohnungsnummer="17",
+            max_occupants=4,
+            occupancy_requirement_reason="Grundriss und nutzbare Schlafräume",
+            pet_review_required=False,
+            pet_review_reason="Keine gesonderte Tierhaltungsprüfung",
+        )
+        url = reverse("verwaltung:wohnung_edit", args=[wohnung.pk])
+        initial_response = self.client.get(url)
+        self.client.get(url)
+        self.assertContains(initial_response, 'name="requirements_version" value="1"')
+
+        self.client.post(
+            url,
+            self.wohnung_payload()
+            | {
+                "max_occupants": "2",
+                "occupancy_requirement_reason": "Grundriss und nutzbare Schlafräume",
+                "pet_review_required": "False",
+                "pet_review_reason": "Keine gesonderte Tierhaltungsprüfung",
+            },
+        )
+        stale_payload = self.wohnung_payload() | {
+            "max_occupants": "4",
+            "occupancy_requirement_reason": "Grundriss und nutzbare Schlafräume",
+            "pet_review_required": "False",
+            "pet_review_reason": "Tierhaltungsregel wurde separat geändert",
+        }
+        invalid_stale_response = self.client.post(url, stale_payload | {"wohnungsnummer": ""})
+        self.assertEqual(invalid_stale_response.status_code, 200)
+        self.assertContains(
+            invalid_stale_response,
+            'name="requirements_version" value="1"',
+        )
+        stale_response = self.client.post(url, stale_payload)
+
+        wohnung.refresh_from_db()
+        self.assertEqual(stale_response.status_code, 302)
+        self.assertEqual(wohnung.max_occupants, 2)
+        self.assertContains(
+            self.client.get(url),
+            "Die Wohnungsanforderungen wurden zwischenzeitlich geändert.",
+        )
+
+    def test_apartment_edit_preserves_saved_pet_review_settings(self):
+        self.client.force_login(self.employee_user)
+        for value, choice in ((True, "True"), (False, "False")):
+            with self.subTest(value=value):
+                wohnung = Wohnung.objects.create(
+                    gebaeudenummer="B",
+                    wohnungsnummer=f"pet-rule-{value}",
+                    pet_review_required=value,
+                    pet_review_reason="Prüfung der konkreten Tierhaltung",
+                )
+                url = reverse("verwaltung:wohnung_edit", args=[wohnung.pk])
+                edit_page = self.client.get(url)
+                self.assertContains(edit_page, f'<option value="{choice}" selected>')
+
+                response = self.client.post(
+                    url,
+                    self.wohnung_payload()
+                    | {
+                        "wohnungsnummer": wohnung.wohnungsnummer,
+                        "requirements_version": "1",
+                        "pet_review_required": choice,
+                        "pet_review_reason": wohnung.pet_review_reason,
+                    },
+                )
+
+                self.assertEqual(response.status_code, 302)
+                wohnung.refresh_from_db()
+                self.assertIs(wohnung.pet_review_required, value)
+
+    def test_optional_public_details_can_be_left_empty(self):
+        self.client.force_login(self.employee_user)
+        response = self.client.post(reverse("verwaltung:wohnung_create"), self.wohnung_payload())
+        self.assertEqual(response.status_code, 302)
+        unit = Wohnung.objects.get(wohnungsnummer="17")
+        self.assertEqual(unit.description, "")
+        self.assertEqual(unit.planned_move_in, "")
 
     def test_anonymous_user_cannot_change_apartment_availability(self) -> None:
         wohnung = Wohnung.objects.create(
@@ -111,8 +216,71 @@ class ManagementViewTests(TestCase):
 
         wohnung = Wohnung.objects.get(wohnungsnummer="17")
         self.assertRedirects(response, reverse("verwaltung:wohnung_edit", args=[wohnung.pk]))
-        self.assertTrue(wohnung.barrierefrei)
+        self.assertFalse(wohnung.barrierefrei)
         self.assertEqual(wohnung.zaehlernummer_strom, "ST-4")
+
+    def test_apartment_forms_omit_accessibility_field(self) -> None:
+        wohnung = Wohnung.objects.create(
+            gebaeudenummer="B",
+            wohnungsnummer="17",
+            barrierefrei=True,
+        )
+        self.client.force_login(self.employee_user)
+        urls = (
+            reverse("verwaltung:wohnung_create"),
+            reverse("verwaltung:wohnung_edit", args=[wohnung.pk]),
+        )
+
+        for url in urls:
+            with self.subTest(url=url):
+                response = self.client.get(url)
+
+                self.assertEqual(response.status_code, 200)
+                self.assertNotIn("barrierefrei", response.context["form"].fields)
+                self.assertNotContains(response, "Barrierefrei")
+                self.assertNotContains(response, 'name="barrierefrei"')
+
+    def test_apartment_creation_ignores_forged_accessibility_field(self) -> None:
+        self.client.force_login(self.employee_user)
+
+        response = self.client.post(
+            reverse("verwaltung:wohnung_create"),
+            self.wohnung_payload() | {"barrierefrei": "on"},
+        )
+
+        wohnung = Wohnung.objects.get(wohnungsnummer="17")
+        self.assertRedirects(response, reverse("verwaltung:wohnung_edit", args=[wohnung.pk]))
+        self.assertFalse(wohnung.barrierefrei)
+        self.assertEqual(wohnung.zaehlernummer_strom, "ST-4")
+
+    def test_apartment_edit_preserves_legacy_accessibility_value(self) -> None:
+        self.client.force_login(self.employee_user)
+
+        for initial_value in (True, False):
+            for submitted_value in (None, "", "on"):
+                with self.subTest(initial_value=initial_value, submitted_value=submitted_value):
+                    wohnung = Wohnung.objects.create(
+                        gebaeudenummer="B",
+                        wohnungsnummer="17",
+                        barrierefrei=initial_value,
+                        status=WohnungStatus.BLOCKED,
+                    )
+                    payload = self.wohnung_payload()
+                    if submitted_value is not None:
+                        payload["barrierefrei"] = submitted_value
+
+                    response = self.client.post(
+                        reverse("verwaltung:wohnung_edit", args=[wohnung.pk]),
+                        payload,
+                    )
+
+                    self.assertRedirects(
+                        response, reverse("verwaltung:wohnung_edit", args=[wohnung.pk])
+                    )
+                    wohnung.refresh_from_db()
+                    self.assertEqual(wohnung.barrierefrei, initial_value)
+                    self.assertEqual(wohnung.status, WohnungStatus.FREE)
+                    self.assertEqual(wohnung.zaehlernummer_strom, "ST-4")
 
     def test_employee_can_change_apartment_availability(self) -> None:
         wohnung = Wohnung.objects.create(

@@ -1,26 +1,28 @@
 {% extends "base.html" %}
 
-{% block title %}{{ page_title }} – STEImmo{% endblock %}
+{% block title %}{{ page_title }} – STE Immobilien eGbR{% endblock %}
 
 {% block content %}
-<section class="uk-section">
-    <div class="uk-container uk-container-small">
+<section class="uk-section handover-page">
+    <div class="uk-container">
+        {% include "wohnungsverwaltung/_workspace_navigation.html" with area="handover" %}
         <a class="uk-button uk-button-text" href="{% url 'wohnungsverwaltung:handover_protocol_list' %}">Zur Übersicht</a>
-        <h1 class="uk-heading-medium">{{ page_title }}</h1>
+        <h1 class="handover-title">{{ page_title }}</h1>
         <p class="uk-text-lead">Wählen Sie zuerst die Wohnung. Anschließend stehen nur die dieser Wohnung direkt zugeordneten Personen zur Auswahl.</p>
 
-        <form method="post" enctype="multipart/form-data" class="uk-card uk-card-default uk-card-body uk-margin-top" id="handover-protocol-form" data-draft-scope="{{ draft_scope }}" data-draft-save-url="{% url 'wohnungsverwaltung:handover_protocol_draft_save' %}" data-draft-delete-url="{{ server_draft_delete_url }}">
+        <form method="post" enctype="multipart/form-data" class="uk-card uk-card-default uk-card-body handover-card handover-protocol-editor uk-margin-top" id="handover-protocol-form" data-draft-scope="{{ draft_scope }}" data-draft-storage-key="{{ draft_storage_key }}" data-draft-save-url="{% url 'wohnungsverwaltung:handover_protocol_draft_save' %}" data-draft-delete-url="{{ server_draft_delete_url }}">
             {% csrf_token %}
             <div class="uk-alert-warning" hidden data-protocol-draft-notice>
                 <p>Ein Entwurf vom <span data-protocol-draft-time></span> ist verfügbar.</p>
-                <div class="uk-flex uk-flex-middle uk-flex-wrap uk-grid-small" uk-grid>
+                <div class="notice-actions">
                     <div><button class="uk-button uk-button-primary uk-button-small" type="button" data-restore-protocol-draft>Entwurf wiederherstellen</button></div>
                     <div><button class="uk-button uk-button-default uk-button-small" type="button" data-discard-protocol-draft>Entwurf verwerfen</button></div>
                 </div>
             </div>
             <p class="uk-text-meta" aria-live="polite" data-protocol-draft-status></p>
+            <p class="uk-text-meta" role="status" aria-live="polite" data-dependent-fields-status></p>
             {% include "wohnungsverwaltung/_handover_protocol_fields.html" %}
-            <div class="uk-margin-large-top uk-flex uk-flex-right uk-flex-middle">
+            <div class="uk-margin-large-top uk-flex uk-flex-right uk-flex-middle handover-form-actions">
                 <a class="uk-button uk-button-default" href="{% url 'wohnungsverwaltung:handover_protocol_list' %}">Abbrechen</a>
                 <div class="uk-margin-small-left">
                     <button class="uk-button uk-button-primary" type="submit">{{ submit_label }}</button>
@@ -34,7 +36,7 @@
     document.addEventListener("DOMContentLoaded", () => {
         const protocolForm = document.getElementById("handover-protocol-form");
         const draftScope = protocolForm?.dataset.draftScope;
-        const draftStorageKey = draftScope ? `handover-protocol-draft:${draftScope}` : null;
+        const draftStorageKey = protocolForm?.dataset.draftStorageKey || null;
         const draftSaveUrl = protocolForm?.dataset.draftSaveUrl;
         let serverDraftDeleteUrl = protocolForm?.dataset.draftDeleteUrl || "";
         const draftMaximumAge = 7 * 24 * 60 * 60 * 1000;
@@ -58,59 +60,138 @@
         const csrfToken = () => protocolForm?.querySelector("[name=csrfmiddlewaretoken]")?.value || "";
 
         const apartmentSelect = document.getElementById("id_wohnung");
+        let loadedApartmentId = apartmentSelect?.value || "";
+        let dependentFieldsRequestId = 0;
+        const dependentFieldsStatus = document.querySelector("[data-dependent-fields-status]");
+        const showDependentFieldsStatus = (message, failed = false) => {
+            dependentFieldsStatus.textContent = message;
+            dependentFieldsStatus.classList.toggle("uk-text-danger", failed);
+            dependentFieldsStatus.classList.toggle("uk-text-meta", !failed);
+        };
         const updateApartmentDependentFields = async () => {
             if (!apartmentSelect) {
                 return false;
             }
-            const url = new URL(window.location.href);
-            if (apartmentSelect.value) {
-                url.searchParams.set("wohnung", apartmentSelect.value);
-            } else {
-                url.searchParams.delete("wohnung");
-            }
-            const personSelect = document.getElementById("id_person");
-            if (personSelect?.value) {
-                url.searchParams.set("person", personSelect.value);
-            } else {
-                url.searchParams.delete("person");
-            }
-            const response = await fetch(url);
-            if (!response.ok) {
-                return false;
-            }
-            const updatedPage = new DOMParser().parseFromString(await response.text(), "text/html");
-            [
-                "id_person",
-                "meter-reading-section",
-                "key-formset-management",
-                "key-formset",
-                "room-formset-section",
-                "move-in-reference",
-            ].forEach((id) => {
-                const currentElement = document.getElementById(id);
-                const updatedElement = updatedPage.getElementById(id);
-                if (currentElement && updatedElement) {
-                    currentElement.replaceWith(updatedElement);
+            const requestId = ++dependentFieldsRequestId;
+            showDependentFieldsStatus("Angaben zur Auswahl werden geladen …");
+            protocolForm.setAttribute("aria-busy", "true");
+            try {
+                const requestedApartmentId = apartmentSelect.value;
+                const requestedPersonId = document.getElementById("id_person")?.value || "";
+                const requestedHandoverTime = document.getElementById("id_uebergabe_zeitpunkt")?.value || "";
+                const url = new URL(window.location.href);
+                if (requestedApartmentId) {
+                    url.searchParams.set("wohnung", requestedApartmentId);
+                } else {
+                    url.searchParams.delete("wohnung");
                 }
-            });
-            window.history.replaceState(null, "", url);
-            return true;
+                if (requestedPersonId) {
+                    url.searchParams.set("person", requestedPersonId);
+                } else {
+                    url.searchParams.delete("person");
+                }
+                if (requestedHandoverTime) {
+                    url.searchParams.set("uebergabe_zeitpunkt", requestedHandoverTime);
+                } else {
+                    url.searchParams.delete("uebergabe_zeitpunkt");
+                }
+                const response = await fetch(url);
+                if (!response.ok) {
+                    if (requestId === dependentFieldsRequestId) {
+                        showDependentFieldsStatus("Die Angaben konnten nicht geladen werden. Bitte wählen Sie erneut aus oder laden Sie die Seite neu. Noch nicht gespeicherte Eingaben vorher prüfen.", true);
+                    }
+                    return false;
+                }
+                const responseText = await response.text();
+                // The selection may change while fetching headers or the response body.
+                if (
+                    requestId !== dependentFieldsRequestId
+                    || requestedApartmentId !== apartmentSelect.value
+                    || requestedPersonId !== (document.getElementById("id_person")?.value || "")
+                    || requestedHandoverTime !== (document.getElementById("id_uebergabe_zeitpunkt")?.value || "")
+                ) {
+                    return false;
+                }
+                const updatedPage = new DOMParser().parseFromString(responseText, "text/html");
+                const apartmentChanged = loadedApartmentId !== requestedApartmentId;
+                const meterValues = new Map(Array.from(document.querySelectorAll(
+                    '#meter-reading-section input[name]:not(:disabled)',
+                )).map((field) => [field.name, field.value]));
+                [
+                    "id_person",
+                    "meter-reading-section",
+                    "key-formset-management",
+                    "key-formset",
+                    "room-formset-section",
+                    "move-in-reference",
+                ].forEach((id) => {
+                    if (!apartmentChanged && ["id_person", "key-formset-management", "key-formset", "room-formset-section"].includes(id)) {
+                        return;
+                    }
+                    const currentElement = document.getElementById(id);
+                    const updatedElement = updatedPage.getElementById(id);
+                    if (currentElement && updatedElement) {
+                        if (!apartmentChanged && id === "meter-reading-section") {
+                            // Keep live inputs, including edits made while the request was pending.
+                            const currentFields = new Map();
+                            currentElement.querySelectorAll("input[name], textarea[name]").forEach((field) => {
+                                const fields = currentFields.get(field.name) || [];
+                                fields.push(field);
+                                currentFields.set(field.name, fields);
+                            });
+                            updatedElement.querySelectorAll("input[name], textarea[name]").forEach((field) => {
+                                const currentField = currentFields.get(field.name)?.shift();
+                                if (currentField) {
+                                    field.replaceWith(currentField);
+                                }
+                            });
+                        }
+                        currentElement.replaceWith(updatedElement);
+                    }
+                });
+                if (apartmentChanged) {
+                    document.querySelectorAll('#meter-reading-section input[name]').forEach((field) => {
+                        if (meterValues.has(field.name)) {
+                            field.value = meterValues.get(field.name);
+                        }
+                    });
+                }
+                loadedApartmentId = requestedApartmentId;
+                document.querySelectorAll("[data-room-checklist-form]").forEach(filterFeatureNames);
+                document.querySelectorAll("[data-room-card]").forEach(synchronizeRoomCard);
+                window.history.replaceState(null, "", url);
+                showDependentFieldsStatus("Angaben zur Auswahl wurden aktualisiert.");
+                return true;
+            } catch (error) {
+                if (requestId === dependentFieldsRequestId) {
+                    showDependentFieldsStatus("Die Angaben konnten nicht geladen werden. Bitte prüfen Sie Ihre Verbindung und versuchen Sie es erneut.", true);
+                }
+                throw error;
+            } finally {
+                if (requestId === dependentFieldsRequestId) {
+                    protocolForm.removeAttribute("aria-busy");
+                }
+            }
         };
         if (apartmentSelect) {
             apartmentSelect.addEventListener("change", async () => {
                 saveDraft(true);
-                await updateApartmentDependentFields();
+                if (!await updateApartmentDependentFields()) {
+                    return;
+                }
                 updateTypeSpecificSections();
                 updateMeterDifferences();
                 saveDraft(true);
             });
         }
         document.addEventListener("change", async (event) => {
-            if (event.target.id !== "id_person") {
+            if (!["id_person", "id_uebergabe_zeitpunkt"].includes(event.target.id)) {
                 return;
             }
             saveDraft(true);
-            await updateApartmentDependentFields();
+            if (!await updateApartmentDependentFields()) {
+                return;
+            }
             updateTypeSpecificSections();
             updateMeterDifferences();
             saveDraft(true);
@@ -123,6 +204,10 @@
             }
             document.querySelectorAll("[data-protocol-types]").forEach((section) => {
                 section.hidden = !section.dataset.protocolTypes.split(" ").includes(protocolType.value);
+                section.querySelectorAll("input, select, textarea").forEach((field) => {
+                    // Inactive controls must not block validation or be submitted.
+                    field.disabled = section.hidden;
+                });
             });
         };
         if (protocolType) {
@@ -168,81 +253,6 @@
         });
         updateMeterDifferences();
 
-        const featureOptions = (container) => {
-            const selectedOption = container?.querySelector("[data-feature-name-select]")?.selectedOptions[0];
-            try {
-                const options = JSON.parse(selectedOption?.dataset.featureOptions || "[]");
-                return Array.from(new Set(options.filter((option) => typeof option === "string" && option.trim())))
-                    .map((option) => option.trim());
-            } catch (error) {
-                return [];
-            }
-        };
-
-        const storedAdditionalDetails = (input) => {
-            try {
-                const details = JSON.parse(input?.value || "{}");
-                return details && typeof details === "object" && !Array.isArray(details) ? details : {};
-            } catch (error) {
-                return {};
-            }
-        };
-
-        const renderAdditionalDetails = (container) => {
-            const detailsInput = container?.querySelector("[data-additional-details-value]");
-            const detailsContainer = container?.querySelector("[data-additional-details]");
-            if (!detailsInput || !detailsContainer) {
-                return;
-            }
-            const options = featureOptions(container);
-            const storedDetails = storedAdditionalDetails(detailsInput);
-            const details = Object.fromEntries(options
-                .filter((label) => typeof storedDetails[label] === "string" && storedDetails[label].trim())
-                .map((label) => [label, storedDetails[label].trim()]));
-            detailsInput.value = JSON.stringify(details);
-            detailsContainer.replaceChildren();
-            detailsContainer.hidden = options.length === 0;
-            if (!options.length) {
-                return;
-            }
-
-            const heading = document.createElement("h5");
-            heading.className = "uk-heading-bullet uk-margin-remove-bottom";
-            heading.textContent = "Zusätzliche Angaben";
-            detailsContainer.append(heading);
-            const hint = document.createElement("p");
-            hint.className = "uk-text-meta uk-margin-small-top";
-            hint.textContent = "Diese Angaben werden zusammen mit dem Prüfpunkt gespeichert.";
-            detailsContainer.append(hint);
-            const grid = document.createElement("div");
-            grid.className = "uk-child-width-1-2@m uk-grid-small";
-            grid.setAttribute("uk-grid", "");
-            options.forEach((label, index) => {
-                const field = document.createElement("div");
-                const inputId = `${detailsInput.id}-detail-${index}`;
-                const labelElement = document.createElement("label");
-                labelElement.className = "uk-form-label";
-                labelElement.htmlFor = inputId;
-                labelElement.textContent = label;
-                const input = document.createElement("input");
-                input.className = "uk-input";
-                input.id = inputId;
-                input.type = "text";
-                input.value = details[label] || "";
-                input.setAttribute("data-additional-detail", label);
-                input.addEventListener("input", () => {
-                    const currentDetails = Object.fromEntries(Array.from(
-                        detailsContainer.querySelectorAll("[data-additional-detail]"),
-                    ).map((fieldInput) => [fieldInput.dataset.additionalDetail, fieldInput.value.trim()])
-                        .filter(([, value]) => value));
-                    detailsInput.value = JSON.stringify(currentDetails);
-                });
-                field.append(labelElement, input);
-                grid.append(field);
-            });
-            detailsContainer.append(grid);
-        };
-
         const filterFeatureNames = (container) => {
             if (!container) {
                 return;
@@ -266,7 +276,6 @@
                 nameSelect.value = "";
             }
             nameSelect.disabled = !selectedArea;
-            renderAdditionalDetails(container);
         };
 
         document.querySelectorAll("[data-room-checklist-form]").forEach(filterFeatureNames);
@@ -281,6 +290,11 @@
                 input.value = roomId;
                 input.setAttribute("value", roomId);
             });
+            const roomProtocolId = card.querySelector("[data-room-removal]")?.value || "";
+            card.querySelectorAll('input[name$="-raumprotokoll"]').forEach((input) => {
+                input.value = roomProtocolId;
+                input.setAttribute("value", roomProtocolId);
+            });
             const title = card.querySelector("[data-room-title]");
             if (title) {
                 title.textContent = roomName ? `Raum: ${roomName}` : "Raum";
@@ -290,11 +304,12 @@
         document.querySelectorAll("[data-room-card]").forEach(synchronizeRoomCard);
         document.addEventListener("change", (event) => {
             if (event.target.matches("[data-feature-area-select]")) {
+                event.target.closest("[data-room-checklist-form]").querySelector("[data-additional-details-value]").value = "{}";
                 filterFeatureNames(event.target.closest("[data-room-checklist-form]"));
                 saveDraft(true);
             }
             if (event.target.matches("[data-feature-name-select]")) {
-                renderAdditionalDetails(event.target.closest("[data-room-checklist-form]"));
+                event.target.closest("[data-room-checklist-form]").querySelector("[data-additional-details-value]").value = "{}";
                 saveDraft(true);
             }
             if (event.target.matches("[data-room-source]")) {
@@ -340,6 +355,10 @@
             const removeRoomButton = event.target.closest("[data-remove-room]");
             if (removeRoomButton) {
                 const roomCard = removeRoomButton.closest("[data-room-card]");
+                const removal = roomCard?.querySelector("[data-room-removal]");
+                if (removal) {
+                    removal.checked = true;
+                }
                 roomCard?.querySelectorAll('input[name$="-DELETE"]').forEach((input) => {
                     input.checked = true;
                 });
@@ -420,8 +439,10 @@
             "nachbesserung_bis",
             "nachbesserung_beschreibung",
         ];
-        const checklistFieldNames = ["bereich", "merkmal", "wert", "zusatzangaben"];
+        const checklistFieldNames = ["raumprotokoll", "pruefpunkt", "bereich", "merkmal", "wert", "zusatzangaben", "DELETE"];
         const keyFieldNames = [
+            "schluessel",
+            "DELETE",
             "anzahl",
             "raum_bezeichnung",
             "aufschrift",
@@ -432,13 +453,15 @@
         ];
 
         const fieldForName = (container, fieldName) => (
-            container?.querySelector(`[name="${fieldName}"]`)
+            container?.querySelector(`[name="${fieldName}"]:not(:disabled)`)
+            || container?.querySelector(`[name$="-${fieldName}"]:not(:disabled)`)
+            || container?.querySelector(`[name="${fieldName}"]`)
             || container?.querySelector(`[name$="-${fieldName}"]`)
         );
         const serializeFields = (container, fieldNames) => Object.fromEntries(
             fieldNames.flatMap((fieldName) => {
                 const field = fieldForName(container, fieldName);
-                if (!field) {
+                if (!field || (field.name === "vermieter_name" && field.disabled)) {
                     return [];
                 }
                 return [[fieldName, {
@@ -450,7 +473,7 @@
         const restoreFields = (container, values) => {
             Object.entries(values || {}).forEach(([fieldName, state]) => {
                 const field = fieldForName(container, fieldName);
-                if (!field) {
+                if (!field || (field.name === "vermieter_name" && field.disabled)) {
                     return;
                 }
                 if (field.type === "checkbox") {
@@ -465,15 +488,14 @@
             savedAt: Date.now(),
             fields: serializeFields(protocolForm, protocolFieldNames),
             rooms: Array.from(document.querySelectorAll("[data-room-card]"))
-                .filter((card) => !card.hidden)
                 .map((card) => ({
                     raum: card.querySelector("[data-room-source]")?.value || "",
+                    raumprotokoll: card.querySelector("[data-room-removal]")?.value || "",
+                    removed: Boolean(card.querySelector("[data-room-removal]")?.checked),
                     items: Array.from(card.querySelectorAll("[data-room-checklist-form]"))
-                        .filter((item) => !item.hidden)
                         .map((item) => serializeFields(item, checklistFieldNames)),
                 })),
             keys: Array.from(document.querySelectorAll("[data-key-formset-row]"))
-                .filter((card) => !card.hidden)
                 .map((card) => serializeFields(card, keyFieldNames)),
         });
         const showDraftStatus = (message) => {
@@ -555,23 +577,64 @@
             if (!totalForms || !target) {
                 return;
             }
-            target.innerHTML = "";
-            totalForms.value = "0";
             (rooms || []).forEach((savedRoom) => {
-                addRoom();
-                const card = target.lastElementChild;
+                let card = Array.from(target.querySelectorAll("[data-room-card]")).find((existing) => (
+                    savedRoom.raumprotokoll
+                        ? existing.querySelector("[data-room-removal]")?.value === savedRoom.raumprotokoll
+                        : (!("raumprotokoll" in savedRoom) || !existing.querySelector("[data-room-removal]"))
+                            && existing.querySelector("[data-room-source]")?.value === savedRoom.raum
+                ));
+                if (!card) {
+                    card = Array.from(target.querySelectorAll("[data-room-card]")).find((existing) => (
+                        !existing.querySelector("[data-room-removal]")
+                            && !existing.querySelector("[data-room-source]")?.value
+                    ));
+                }
+                if (!card) {
+                    addRoom();
+                    card = target.lastElementChild;
+                }
                 const roomInput = card?.querySelector("[data-room-source]");
                 if (roomInput) {
                     roomInput.value = savedRoom.raum || "";
                 }
                 const savedItems = savedRoom.items?.length ? savedRoom.items : [{}];
-                while (card?.querySelectorAll("[data-room-checklist-form]").length < savedItems.length) {
-                    addRoomChecklistItem(card);
-                }
-                card?.querySelectorAll("[data-room-checklist-form]").forEach((item, index) => {
-                    restoreFields(item, savedItems[index]);
+                const restored = new Set();
+                savedItems.forEach((savedItem) => {
+                    const id = savedItem.pruefpunkt?.value;
+                    const feature = savedItem.merkmal?.value;
+                    let item = Array.from(target.querySelectorAll("[data-room-checklist-form]")).find((existing) => (
+                        id && fieldForName(existing, "pruefpunkt")?.value === id
+                    ));
+                    if (!item) {
+                        item = Array.from(card.querySelectorAll("[data-room-checklist-form]")).find((existing) => (
+                            !restored.has(existing) && fieldForName(existing, "merkmal")?.value === feature
+                        ));
+                    }
+                    if (!item) {
+                        item = Array.from(card.querySelectorAll("[data-room-checklist-form]")).find((existing) => (
+                            !restored.has(existing) && !fieldForName(existing, "merkmal")?.value
+                            && !fieldForName(existing, "pruefpunkt")?.value
+                        ));
+                    }
+                    if (!item) {
+                        addRoomChecklistItem(card);
+                        item = card.querySelector("[data-room-checklist-items]").lastElementChild;
+                    }
+                    if (!card.contains(item)) {
+                        card.querySelector("[data-room-checklist-items]").append(item);
+                    }
+                    restored.add(item);
+                    restoreFields(item, savedItem);
+                    item.hidden = Boolean(savedItem.DELETE?.checked);
                     filterFeatureNames(item);
                 });
+                const removal = card.querySelector("[data-room-removal]");
+                if (removal) {
+                    removal.checked = Boolean(savedRoom.removed);
+                }
+                card.hidden = Boolean(savedRoom.removed)
+                    || Array.from(card.querySelectorAll("[data-room-checklist-form]")).every((item) => item.hidden);
                 synchronizeRoomCard(card);
             });
         };
@@ -581,10 +644,26 @@
             if (!totalForms || !target) {
                 return;
             }
-            target.innerHTML = "";
-            totalForms.value = "0";
+            const restored = new Set();
             (keys || []).forEach((savedKey) => {
-                restoreFields(addKeyForm(), savedKey);
+                let card = Array.from(target.children).find((existing) => (
+                    savedKey.schluessel?.value && fieldForName(existing, "schluessel")?.value === savedKey.schluessel.value
+                ));
+                if (!card) {
+                    card = Array.from(target.children).find((existing) => (
+                        !restored.has(existing) && fieldForName(existing, "raum_bezeichnung")?.value === savedKey.raum_bezeichnung?.value
+                        && fieldForName(existing, "schluesselnummer")?.value === savedKey.schluesselnummer?.value
+                    ));
+                }
+                if (!card) {
+                    card = Array.from(target.children).find((existing) => (
+                        !restored.has(existing) && !fieldForName(existing, "raum_bezeichnung")?.value
+                    ));
+                }
+                card = card || addKeyForm();
+                restored.add(card);
+                restoreFields(card, savedKey);
+                card.hidden = Boolean(savedKey.DELETE?.checked);
             });
         };
         const restoreDraft = async (draft) => {
@@ -596,10 +675,17 @@
                 const savedApartment = draft.fields?.wohnung?.value;
                 if (apartmentSelect && savedApartment && apartmentSelect.value !== savedApartment) {
                     apartmentSelect.value = savedApartment;
-                    await updateApartmentDependentFields();
+                    if (!await updateApartmentDependentFields()) {
+                        return;
+                    }
+                    updateTypeSpecificSections();
                 }
                 restoreFields(protocolForm, draft.fields);
+                if (!await updateApartmentDependentFields()) {
+                    return;
+                }
                 updateTypeSpecificSections();
+                updateMeterDifferences();
                 restoreRooms(draft.rooms);
                 restoreKeys(draft.keys);
                 document.querySelectorAll("[data-room-checklist-form]").forEach(filterFeatureNames);
@@ -638,7 +724,7 @@
             showDraftStatus("Entwurf verworfen");
         };
 
-        protocolForm?.addEventListener("input", saveDraft);
+        protocolForm?.addEventListener("input", () => saveDraft());
         protocolForm?.addEventListener("change", () => saveDraft(true));
         protocolForm?.querySelectorAll("a[href]").forEach((link) => {
             link.addEventListener("click", () => saveDraft(true));

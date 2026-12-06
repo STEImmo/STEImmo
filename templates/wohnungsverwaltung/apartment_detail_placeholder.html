@@ -1,0 +1,38 @@
+{% extends "base.html" %}
+{% load areas %}
+{% load room_counts %}
+{% load static %}
+{% block title %}Wohnung {{ wohnung.display_number }} – STE Immobilien eGbR{% endblock %}
+{% block content %}
+<section class="uk-section apartment-detail">
+    <div class="uk-container">
+        <ul class="uk-breadcrumb"><li><a href="{% url 'wohnungsverwaltung_public:apartment_search' %}">Wohnungen finden</a></li><li>{% if has_floor_plan %}<a href="{% url 'wohnungsverwaltung_public:floor_view' wohnung.etage %}#etagenplan">{{ floor_label }}</a>{% else %}<span>{{ floor_label }}</span>{% endif %}</li><li><span>Wohnung {{ wohnung.display_number }}</span></li></ul>
+        <header class="apartment-detail-heading"><span class="uk-label uk-label-success">Verfügbar</span><h1>Wohnung {{ wohnung.display_number }}</h1><p class="uk-text-lead">{{ floor_label }} · Wohnen in Würzburg</p></header>
+        <div class="apartment-detail-layout">
+            <div class="apartment-detail-photos">
+                {% include "wohnungsverwaltung/_apartment_gallery.html" %}
+                <p class="uk-text-meta">{% if photos %}Bilder dieser Wohnung · anklicken zum Vergrößern{% else %}Für diese Wohnung sind noch keine Bilder hinterlegt.{% endif %}</p>
+            </div>
+            <aside class="uk-card uk-card-default uk-card-body apartment-detail-cost" aria-label="Mietangaben">
+                <h2>{% if wohnung.kaltmiete > 0 %}{{ wohnung.kaltmiete }} €{% else %}Preis folgt{% endif %}</h2><p>Kaltmiete pro Monat</p>
+                <dl class="apartment-detail-facts"><div><dt>Warmmiete pro Monat</dt><dd>{% if wohnung.warmmiete > 0 %}{{ wohnung.warmmiete }} €{% else %}Noch nicht angegeben{% endif %}</dd></div><div><dt>Kaution</dt><dd>{% if wohnung.kaution > 0 %}{{ wohnung.kaution }} €{% else %}Noch nicht angegeben{% endif %}</dd></div></dl>
+                <p class="uk-text-meta">Details zu Nebenkosten, enthaltenen Heizkosten und Stellplätzen werden noch ergänzt.</p>
+                <a class="uk-button uk-button-primary uk-width-1-1" href="{% url 'wohnungsverwaltung_public:viewing_request' wohnung.pk %}">Zur Besichtigung anmelden</a>
+                <p class="uk-text-meta">Für die Vorauswahl senden Sie eine Voranfrage über Ihr Bewerberkonto. Ein Besichtigungstermin wird nach Prüfung separat bestätigt.</p>
+            </aside>
+            <div class="apartment-detail-content">
+                <dl class="apartment-detail-metrics"><div><dt>Wohnfläche</dt><dd>{% if wohnung.groesse_qm > 0 %}{{ wohnung.groesse_qm|area }} m²{% else %}Noch offen{% endif %}</dd></div><div><dt>Zimmer</dt><dd>{% if wohnung.zimmeranzahl > 0 %}{{ wohnung.zimmeranzahl|room_count }}{% else %}Noch offen{% endif %}</dd></div><div><dt>Etage</dt><dd>{{ floor_label }}</dd></div></dl>
+                <section><h2>Ihre Wohnung im Überblick</h2><p>{% if wohnung.description %}{{ wohnung.description|linebreaksbr }}{% else %}Noch nicht angegeben{% endif %}</p></section>
+                <section><h2>Ausstattung &amp; weitere Angaben</h2><dl class="apartment-detail-facts">
+                    <div><dt>Ausstattung</dt><dd>{{ wohnung.equipment|default:"Noch nicht angegeben"|linebreaksbr }}</dd></div>
+                    <div><dt>Heizungstyp</dt><dd>{{ wohnung.heating_type|default:"Noch nicht angegeben" }}</dd></div>
+                    <div><dt>Energieangaben</dt><dd>{{ wohnung.energy_information|default:"Noch nicht angegeben"|linebreaksbr }}</dd></div>
+                    <div><dt>Geplanter Einzug</dt><dd>{{ wohnung.planned_move_in|default:"Noch nicht angegeben" }}</dd></div>
+                </dl></section>
+                {% if has_floor_plan %}<section><h2>Lage auf der Etage</h2><p>Entdecken Sie die Lage der Wohnung auf ihrer Etage.</p><a href="{% url 'wohnungsverwaltung_public:floor_view' wohnung.etage %}#etagenplan">Etagenplan ansehen</a></section>{% endif %}
+            </div>
+        </div>
+    </div>
+</section>
+{% endblock %}
+{% block extra_js %}<script src="{% static 'js/apartment-gallery.js' %}" defer></script>{% endblock %}
