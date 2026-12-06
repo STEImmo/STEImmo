@@ -58,4 +58,6 @@ in ihrer eigenen Hauptbewerbung einreichen. Der Upload nutzt dieselbe Prüfung
 für unverschlüsselte PDF-Dateien bis 5 MiB wie der Versand. Die Anwendung
 speichert das PDF geschützt in der Datenbank und erfasst den Rücklauf in
 derselben Transaktion. Verwaltungskonten laden das PDF aus der Bewerbungsdetailseite
-herunter. Der Verwaltungshinweis enthält nur den Vorgangslink.
+herunter. Beim Vermietungsabschluss wird das eingereichte PDF übernommen, wenn
+die Verwaltung keine Ersatzdatei auswählt. Der Verwaltungshinweis enthält nur
+den Vorgangslink.

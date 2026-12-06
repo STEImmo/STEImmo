@@ -1702,7 +1702,7 @@ def employee_rental_complete(request, application_id):
         return _employee_application_detail_response(
             request, application_id, status=400, rental_form=form
         )
-    contract = form.cleaned_data["contract"].read()
+    uploaded_contract = form.cleaned_data["contract"]
 
     with transaction.atomic():
         application = _lock_viewing_application(application_id)
@@ -1752,6 +1752,15 @@ def employee_rental_complete(request, application_id):
         ):
             messages.error(request, "Bitte klären Sie zuerst die bestehende Wohnungszuordnung.")
             return detail
+
+        if uploaded_contract is None:
+            returned = ReturnedRentalContract.objects.filter(application=application).first()
+            if returned is None:
+                messages.error(request, "Bitte wählen Sie den Mietvertrag für den Abschluss aus.")
+                return detail
+            contract = returned.pdf
+        else:
+            contract = uploaded_contract.read()
 
         rental = Rental.objects.create(
             application=application,

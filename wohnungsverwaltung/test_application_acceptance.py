@@ -250,6 +250,26 @@ class ApplicationAcceptanceTests(TestCase):
         response = self.client.get(download)
         self.assertEqual(response.status_code, 200)
         self.assertEqual(b"".join(response.streaming_content), expected)
+        page = self.client.get(self.url("detail"))
+        self.assertContains(page, "Leer lassen, um den eingereichten Vertrag zu übernehmen")
+        completion = reverse(
+            "wohnungsverwaltung:employee_rental_complete", args=[self.application.pk]
+        )
+        self.assertContains(
+            self.client.post(
+                completion,
+                {
+                    "account": self.applicant.pk,
+                    "assignment_confirmation": page.context["rental_form"][
+                        "assignment_confirmation"
+                    ].value(),
+                },
+                follow=True,
+            ),
+            "Vermietung abgeschlossen",
+        )
+        self.application.refresh_from_db()
+        self.assertEqual(bytes(self.application.rental.contract_pdf), expected)
 
     def test_failed_delivery_does_not_report_success_and_can_be_retried(self):
         self.client.force_login(self.employee)
