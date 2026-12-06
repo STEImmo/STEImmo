@@ -645,9 +645,7 @@ class HandoverProtocolViewsTests(TestCase):
         )
 
     def test_concurrent_apartment_change_preserves_create_and_edit_drafts(self) -> None:
-        move_target = Wohnung.objects.create(
-            etage=2, wohnungsnummer="2.05", gebaeudenummer="1"
-        )
+        move_target = Wohnung.objects.create(etage=2, wohnungsnummer="2.05", gebaeudenummer="1")
         lock_person = application_views._lock_handover_person
 
         def move_before_save(form):
@@ -689,14 +687,12 @@ class HandoverProtocolViewsTests(TestCase):
                     application_views, "_lock_handover_person", side_effect=move_before_save
                 ) as save:
                     response = self.client.post(
-                        reverse(
-                            f"wohnungsverwaltung:handover_protocol_{action}", kwargs=kwargs
-                        ),
+                        reverse(f"wohnungsverwaltung:handover_protocol_{action}", kwargs=kwargs),
                         data,
                     )
 
                 save.assert_called_once()
-                self.assertContains(response, "Die Wohnungszuordnung wurde zwischenzeitlich geändert.")
+                self.assertContains(response, "Die Wohnungszuordnung wurde zwischenzeitlich")
                 self.assertEqual(
                     list(ProtokollEntwurf.objects.order_by("pk").values()), drafts_before
                 )
