@@ -405,9 +405,10 @@ def handover_protocol_create(request: HttpRequest) -> HttpResponse:
         and room_formset.is_valid()
         and key_formset.is_valid()
     ):
-        with transaction.atomic():
-            protocol = form.save()
-            _save_inline_protocol_entries(protocol, room_formset, key_formset)
+        protocol = _save_handover_protocol(form, room_formset, key_formset)
+    else:
+        protocol = None
+    if protocol is not None:
         _delete_draft(request, draft_scope)
         request.session["handover_protocol_draft_key_to_clear"] = "handover-protocol-draft:create"
         messages.success(request, "Das Übergabeprotokoll wurde angelegt.")
@@ -507,15 +508,16 @@ def handover_protocol_edit(request: HttpRequest, protocol_id) -> HttpResponse:
         and room_formset.is_valid()
         and key_formset.is_valid()
     ):
-        with transaction.atomic():
-            protocol = form.save()
-            _save_inline_protocol_entries(protocol, room_formset, key_formset)
-        _delete_draft(request, draft_scope)
-        request.session["handover_protocol_draft_key_to_clear"] = (
-            f"handover-protocol-draft:edit:{protocol.pk}"
-        )
-        messages.success(request, "Das Übergabeprotokoll wurde aktualisiert.")
-        return redirect("wohnungsverwaltung:handover_protocol_detail", protocol_id=protocol.pk)
+        saved_protocol = _save_handover_protocol(form, room_formset, key_formset)
+        if saved_protocol is not None:
+            _delete_draft(request, draft_scope)
+            request.session["handover_protocol_draft_key_to_clear"] = (
+                f"handover-protocol-draft:edit:{saved_protocol.pk}"
+            )
+            messages.success(request, "Das Übergabeprotokoll wurde aktualisiert.")
+            return redirect(
+                "wohnungsverwaltung:handover_protocol_detail", protocol_id=saved_protocol.pk
+            )
 
     return render(
         request,
@@ -1027,6 +1029,20 @@ def _key_form_initial(wohnung) -> list[dict[str, object]]:
         }
         for key in wohnung.schluessel.order_by("bezeichnung")
     ]
+
+
+@transaction.atomic
+def _save_handover_protocol(form, room_formset, key_formset) -> Protokoll | None:
+    person = (
+        Person.objects.select_for_update().filter(pk=form.cleaned_data["person"].pk).first()
+    )
+    if person is None or person.wohnung_id != form.cleaned_data["wohnung"].pk:
+        form.add_error("person", "Die Person ist dieser Wohnung nicht mehr zugeordnet.")
+        return None
+
+    protocol = form.save()
+    _save_inline_protocol_entries(protocol, room_formset, key_formset)
+    return protocol
 
 
 def _save_inline_protocol_entries(protocol, room_formset, key_formset) -> None:
