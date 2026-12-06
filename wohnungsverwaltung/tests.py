@@ -7,7 +7,6 @@ from decimal import Decimal
 from io import BytesIO, StringIO
 from pathlib import Path
 from tempfile import TemporaryDirectory
-from unittest.mock import patch
 from threading import Event
 from unittest import mock
 
@@ -26,7 +25,6 @@ from PIL import Image
 from reportlab.pdfgen import canvas
 
 from . import views as application_views
-from . import views as handover_views
 from .access import ROLE_APPLICANT, ROLE_EMPLOYEE
 from .forms import (
     BewerbungForm,
@@ -650,7 +648,7 @@ class HandoverProtocolViewsTests(TestCase):
         move_target = Wohnung.objects.create(
             etage=2, wohnungsnummer="2.05", gebaeudenummer="1"
         )
-        lock_person = handover_views._lock_handover_person
+        lock_person = application_views._lock_handover_person
 
         def move_before_save(form):
             Person.objects.filter(pk=self.person.pk).update(wohnung=move_target)
@@ -682,8 +680,8 @@ class HandoverProtocolViewsTests(TestCase):
 
                 data = self.valid_form_data()
                 data["zaehlerstand_strom"] = "99.90"
-                with patch.object(
-                    handover_views, "_lock_handover_person", side_effect=move_before_save
+                with mock.patch.object(
+                    application_views, "_lock_handover_person", side_effect=move_before_save
                 ) as save:
                     response = self.client.post(
                         reverse(
