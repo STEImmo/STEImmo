@@ -100,4 +100,8 @@ def reminder_message(notice, recipient):
         body = "Bitte antworten Sie auf Ihre Einladung zur Besichtigung."
         label = "Besichtigung in meinen Bewerbungen öffnen"
         path = f"{reverse('wohnungsverwaltung:pre_application_list')}#application-{application.pk}"
-    return subject, f"{body} Diese Erinnerung setzt keine neue Frist.", label, path
+    body = (
+        f"Zu Ihrer Bewerbung für {application.wohnung}. {body} "
+        "Diese Erinnerung setzt keine neue Frist."
+    )
+    return subject, body, label, path

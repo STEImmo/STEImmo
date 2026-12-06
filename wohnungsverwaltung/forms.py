@@ -63,6 +63,7 @@ from .models import (
     RaumMerkmalFoto,
     Raumprotokoll,
     RegistrationVerification,
+    ReturnedRentalContract,
     Schluessel,
     Stellplatz,
     StellplatzTyp,
@@ -849,6 +850,8 @@ class RentalContractUploadForm(forms.Form):
 
     def clean_contract(self):
         upload = self.cleaned_data["contract"]
+        if upload is None:
+            return None
         if upload.size > RENTAL_CONTRACT_MAX_SIZE:
             raise forms.ValidationError("Der Mietvertrag darf höchstens 5 MiB groß sein.")
         try:
@@ -913,6 +916,12 @@ class RentalCompletionForm(RentalContractUploadForm):
 
     def __init__(self, *args, application, **kwargs):
         super().__init__(*args, **kwargs)
+        if ReturnedRentalContract.objects.filter(application=application).exists():
+            self.fields["contract"].required = False
+            self.fields["contract"].help_text = (
+                "Leer lassen, um den eingereichten Vertrag zu übernehmen. "
+                "Ersatzdatei: unverschlüsseltes PDF bis 5 MiB."
+            )
         self.initial["assignment_confirmation"] = signing.dumps(
             self.assignment_payload(application, application.person.user_id),
             salt=self.ASSIGNMENT_SALT,

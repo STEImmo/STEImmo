@@ -28,5 +28,25 @@ einer verweigerten Verbindung zulässig. Bei unklarem Transportergebnis oder
 Prozessabbruch nach Beginn des Versands prüft der Betrieb den Versandstatus vor
 einer erneuten Zustellung. Demo- und Vorschau-Mailbackends unterdrücken Hinweise.
 Die Protokollmail prüft dieselbe archivierte PDF-Datei samt Prüfsumme wie der Download.
-Die Vermietungsabschlussmeldung wird angebunden, sobald #183 den eigenen
-geschützten Zugriff auf die Wohnungsunterlagen bereitstellt.
+Der Vermietungsabschluss löst nach Kontozuordnung und Vertragsablage eine
+einmalige Nachricht mit dem geschützten Link zum Mietvertrag aus.
+
+Die Verwaltung erfasst einen tatsächlich erhaltenen Vertrag über eine eigene Aktion
+in der angenommenen Bewerbung. Das Ereignis hält Konto und Zeitpunkt fest. Es löst
+pro berechtigtem Verwaltungskonto einen Hinweis mit Link zur Bewerbung aus.
+Ein späterer Vermietungsabschluss unterdrückt noch offene Hinweise zum Rücklauf.
+
+## Mailformat und Vorgangskontext
+
+Die Nachrichten werden als Klartext mit ausgeschriebenen Links gesendet. Der
+beauftragte Vertragsversand verwendet weiterhin einen PDF-Anhang. Hinweise an
+die Verwaltung nennen Bewerber und Wohnung sowie den nächsten Schritt. Die
+Verwaltungszusammenfassung nennt pro Vorgang die Wohnung. Interne
+Bewertungen und Nachweise bleiben im geschützten Vorgang. Eine Terminverschiebung
+wird im Betreff gekennzeichnet.
+
+Beim Vermietungsabschluss werden alle übrigen offenen Bewerbungen für dieselbe
+Wohnung in derselben Transaktion abgelehnt und ihre offenen Besichtigungen beendet.
+Die Absagemail nennt die anderweitige Vermietung und verlinkt den eigenen Vorgang.
+Sie nutzt die bestehende Freigabe und persönliche Auswahl für Entscheidungsmails.
+Der Abschluss selbst ist die auslösende Verwaltungsaktion.

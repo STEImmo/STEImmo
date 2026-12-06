@@ -20,6 +20,10 @@
 
         </article>
 
+        {% if contract_return_form %}
+            {% include "wohnungsverwaltung/_applicant_contract_return.html" with application=application form=contract_return_form csrf_token=csrf_token only %}
+        {% endif %}
+
         <article class="uk-card uk-card-default uk-card-body uk-margin-top">
             <h2 class="uk-card-title">Erforderliche Nachweise</h2><div class="application-proof-count"><strong>{{ proof_count }} / 3</strong><span>Nachweiskategorien vorhanden</span></div>
             {% if not application.submitted_at %}<p>

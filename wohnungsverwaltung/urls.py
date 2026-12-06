@@ -67,6 +67,16 @@ urlpatterns = [
         name="main_application_status",
     ),
     path(
+        "bewerbung/<uuid:application_id>/vertragsruecklauf/",
+        views.applicant_contract_return_upload,
+        name="applicant_contract_return_upload",
+    ),
+    path(
+        "bewerbungen/mitarbeiter/<uuid:application_id>/vertragsruecklauf/pdf/",
+        views.employee_returned_contract_download,
+        name="employee_returned_contract_download",
+    ),
+    path(
         "bewerbung/<uuid:application_id>/nachweise/<str:document_type>/",
         views.applicant_application_document,
         name="applicant_application_document",
@@ -105,6 +115,11 @@ urlpatterns = [
         "bewerbungen/mitarbeiter/<uuid:application_id>/mietvertrag/",
         views.employee_application_send_contract,
         name="employee_application_send_contract",
+    ),
+    path(
+        "bewerbungen/mitarbeiter/<uuid:application_id>/vertragsruecklauf/",
+        views.employee_contract_return_record,
+        name="employee_contract_return_record",
     ),
     path(
         "bewerbungen/mitarbeiter/<uuid:application_id>/vermietung-abschliessen/",

@@ -10,7 +10,7 @@ from django.urls import reverse
 from django.utils import timezone
 
 from .dashboard import application_rows
-from .models import DecisionNotification, ProcessNotification, ViewingAppointment
+from .models import Bewerbung, DecisionNotification, ProcessNotification, ViewingAppointment
 from .notification_preferences import mail_allowed
 from .notifications import staff_recipients
 from .viewings import BERLIN
@@ -210,8 +210,21 @@ def digest_message(notice, recipient):
 
     origin = (notice.origin or settings.DECISION_NOTIFICATION_ORIGIN).rstrip("/")
     lines = ["Für diese Vorgänge steht eine Bearbeitung durch die Verwaltung aus.", ""]
+    applications = Bewerbung.objects.select_related("wohnung").in_bulk(
+        task.application_id for task in entries
+    )
     for task in entries:
+        application = applications.get(task.application_id)
+        if application is None:
+            continue
         path = reverse("wohnungsverwaltung:employee_application_detail", args=[task.application_id])
         since = task.since.astimezone(BERLIN).strftime("%d.%m.%Y, %H:%M Uhr")
-        lines.extend([f"{task.reason} (offen seit {since})", f"{origin}{path}", ""])
+        lines.extend(
+            [
+                f"{task.reason} (offen seit {since})",
+                f"Wohnung: {application.wohnung}",
+                f"{origin}{path}",
+                "",
+            ]
+        )
     return "Offene Verwaltungsaufgaben", "\n".join(lines).rstrip(), "", ""
