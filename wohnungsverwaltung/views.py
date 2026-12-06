@@ -920,6 +920,7 @@ def main_application_status(request: HttpRequest, application_id: UUID) -> HttpR
 def _can_upload_returned_contract(application):
     return (
         application.acceptance_eligible
+        and application.main_application_accessible
         and application.accepted_at is not None
         and not hasattr(application, "rental")
         and application.contract_progress == ApplicationReviewEvent.Kind.CONTRACT_SENT
@@ -1560,9 +1561,14 @@ def employee_application_send_contract(request, application_id):
             messages.error(request, "Der Versand ist nur für eine angenommene Bewerbung möglich.")
             return detail
 
-        if application.review_events.filter(
-            kind=ApplicationReviewEvent.Kind.CONTRACT_SENT
-        ).exists():
+        progress = application.contract_progress
+        if progress == ApplicationReviewEvent.Kind.CONTRACT_RETURN_RECORDED:
+            messages.info(request, "Der Vertragsrücklauf wurde bereits erfasst.")
+            return detail
+        if not application.main_application_accessible or hasattr(application, "rental"):
+            messages.error(request, "Für diese Bewerbung kann kein Mietvertrag versendet werden.")
+            return detail
+        if progress == ApplicationReviewEvent.Kind.CONTRACT_SENT:
             messages.info(request, "Der Mietvertrag wurde bereits zum Versand übergeben.")
             return detail
 
@@ -1651,30 +1657,26 @@ def employee_contract_return_record(request, application_id):
     with transaction.atomic():
         application = _lock_viewing_application(application_id)
         actor = _current_employee_for_contract_action(request)
-        if (
-            not application.acceptance_eligible
-            or application.accepted_at is None
-            or Rental.objects.filter(application=application).exists()
-        ):
+        if application.contract_progress == ApplicationReviewEvent.Kind.CONTRACT_RETURN_RECORDED:
+            messages.info(request, "Der Vertragsrücklauf wurde bereits erfasst.")
+            return detail
+        if not _can_upload_returned_contract(application):
             messages.error(
-                request, "Für diese Bewerbung kann kein Vertragsrücklauf erfasst werden."
+                request, "Ein Rücklauf kann erst nach dem Vertragsversand erfasst werden."
             )
             return detail
 
-        event, created = application.review_events.get_or_create(
+        event = application.review_events.create(
             kind=ApplicationReviewEvent.Kind.CONTRACT_RETURN_RECORDED,
-            defaults={"actor": actor},
+            actor=actor,
         )
-        if created:
-            queue_decision_notification(
-                "contract_return_recorded",
-                application.pk,
-                event.pk,
-                origin=request.build_absolute_uri("/"),
-            )
-            messages.success(request, "Vertragsrücklauf erfasst.")
-        else:
-            messages.info(request, "Der Vertragsrücklauf wurde bereits erfasst.")
+        queue_decision_notification(
+            "contract_return_recorded",
+            application.pk,
+            event.pk,
+            origin=request.build_absolute_uri("/"),
+        )
+        messages.success(request, "Vertragsrücklauf erfasst.")
     return detail
 
 
@@ -2573,9 +2575,16 @@ def application_withdraw(request: HttpRequest, application_id: UUID) -> HttpResp
         if Rental.objects.filter(application=application).exists():
             raise Http404("Eine abgeschlossene Vermietung kann nicht zurückgezogen werden.")
         if application.assigned_on_acceptance:
-            Person.objects.filter(
-                pk=application.person_id, wohnung_id=application.wohnung_id
-            ).update(wohnung=None, updated_at=timezone.now())
+            person = Person.objects.select_for_update().get(pk=application.person_id)
+            if (
+                person.wohnung_id == application.wohnung_id
+                and not person.protokolle.filter(
+                    wohnung_id=application.wohnung_id,
+                    status__in=(ProtokollStatus.OPEN, ProtokollStatus.BLOCKED),
+                ).exists()
+            ):
+                person.wohnung = None
+                person.save(update_fields=["wohnung", "updated_at"])
             application.assigned_on_acceptance = False
         application.interest_withdrawn_at = timezone.now()
         application.save(

@@ -61,3 +61,7 @@ derselben Transaktion. Verwaltungskonten laden das PDF aus der Bewerbungsdetails
 herunter. Beim Vermietungsabschluss wird das eingereichte PDF übernommen, wenn
 die Verwaltung keine Ersatzdatei auswählt. Der Verwaltungshinweis enthält nur
 den Vorgangslink.
+
+Das manuelle Erfassen eines Vertragsrücklaufs ist erst nach dem protokollierten
+Versand möglich. Ein bereits dokumentierter Rücklauf sperrt den Vertragsversand
+auch für ältere Bewerbungen ohne Versandereignis.

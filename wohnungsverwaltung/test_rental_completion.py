@@ -90,6 +90,11 @@ class RentalCompletionTests(TestCase):
         )
         with self.captureOnCommitCallbacks(execute=True):
             self.assertEqual(self.client.post(return_url).status_code, 302)
+        self.assertFalse(self.application.review_events.exists())
+        self.assertEqual(mail.outbox, [])
+        self.application.review_events.create(kind=ApplicationReviewEvent.Kind.CONTRACT_SENT)
+        with self.captureOnCommitCallbacks(execute=True):
+            self.assertEqual(self.client.post(return_url).status_code, 302)
             self.assertEqual(self.client.post(return_url).status_code, 302)
         event = self.application.review_events.get(
             kind=ApplicationReviewEvent.Kind.CONTRACT_RETURN_RECORDED

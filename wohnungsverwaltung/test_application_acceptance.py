@@ -6,13 +6,25 @@ from django.contrib.auth import get_user_model
 from django.contrib.auth.models import Group
 from django.core import mail
 from django.core.files.uploadedfile import SimpleUploadedFile
+from django.db import transaction
 from django.test import Client, TestCase, override_settings
 from django.urls import reverse
 from django.utils import timezone
 from pypdf import PdfWriter
 
 from .access import ROLE_APPLICANT, ROLE_EMPLOYEE
-from .models import ApplicationReviewEvent, Bewerbung, BewerbungStatus, Person, Wohnung
+from .models import (
+    AbnahmeStatus,
+    ApplicationReviewEvent,
+    Bewerbung,
+    BewerbungStatus,
+    Person,
+    Protokoll,
+    ProtokollStatus,
+    ProtokollTyp,
+    UebergabeStatus,
+    Wohnung,
+)
 
 
 @override_settings(EMAIL_BACKEND="django.core.mail.backends.locmem.EmailBackend")
@@ -270,6 +282,51 @@ class ApplicationAcceptanceTests(TestCase):
         )
         self.application.refresh_from_db()
         self.assertEqual(bytes(self.application.rental.contract_pdf), expected)
+
+    def test_legacy_contract_return_blocks_dispatch(self):
+        self.client.force_login(self.employee)
+        self.accept()
+        data = self.contract_data()
+        self.application.review_events.create(
+            kind=ApplicationReviewEvent.Kind.CONTRACT_RETURN_RECORDED
+        )
+        response = self.client.post(self.url("send_contract"), data, follow=True)
+        self.assertContains(response, "Der Vertragsrücklauf wurde bereits erfasst")
+        self.assertNotContains(response, "Mietvertrag senden")
+        self.assertEqual(mail.outbox, [])
+        self.assertFalse(
+            self.application.review_events.filter(
+                kind=ApplicationReviewEvent.Kind.CONTRACT_SENT
+            ).exists()
+        )
+
+    def test_withdrawal_preserves_assignment_for_unfinished_handover(self):
+        withdraw = reverse("wohnungsverwaltung:application_withdraw", args=[self.application.pk])
+        for status in (ProtokollStatus.OPEN, ProtokollStatus.BLOCKED):
+            with self.subTest(status=status), transaction.atomic():
+                self.client.force_login(self.employee)
+                self.accept()
+                self.person.refresh_from_db()
+                protocol = Protokoll.objects.create(
+                    person=self.person,
+                    wohnung=self.application.wohnung,
+                    status=status,
+                    protokoll_typ=ProtokollTyp.MOVE_IN,
+                    uebergabe_status=UebergabeStatus.RENOVATED,
+                    abnahme_status=AbnahmeStatus.ACCEPTED,
+                )
+                self.client.force_login(self.applicant)
+                self.assertEqual(self.client.post(withdraw).status_code, 302)
+                self.person.refresh_from_db()
+                self.application.refresh_from_db()
+                self.assertEqual(self.person.wohnung_id, protocol.wohnung_id)
+                self.assertIsNotNone(self.application.interest_withdrawn_at)
+                if status == ProtokollStatus.OPEN:
+                    self.client.force_login(self.employee)
+                    edit = reverse("wohnungsverwaltung:handover_protocol_edit", args=[protocol.pk])
+                    form = self.client.get(edit).context["form"]
+                    self.assertIn(self.person, form.fields["person"].queryset)
+                transaction.set_rollback(True)
 
     def test_failed_delivery_does_not_report_success_and_can_be_retried(self):
         self.client.force_login(self.employee)

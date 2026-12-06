@@ -15,14 +15,14 @@
                     Unterschriebenen Mietvertrag herunterladen
                 </a>
             {% endif %}
-        {% elif application.accepted_at and application.acceptance_eligible and not application.rental %}
+        {% elif contract_sent_event and application.accepted_at and application.acceptance_eligible and application.main_application_accessible and not application.rental %}
             <form method="post" action="{% url 'wohnungsverwaltung:employee_contract_return_record' application.pk %}">
                 {% csrf_token %}
                 <button class="uk-button uk-button-default" type="submit">Vertragsrücklauf erfassen</button>
             </form>
         {% endif %}
         {% if application.acceptance_eligible %}
-            {% if application.accepted_at and not contract_sent_event %}
+            {% if application.accepted_at and application.main_application_accessible and not contract_sent_event and not contract_return_recorded and not application.rental %}
                 {% if contract_notice %}<div class="uk-alert-warning" role="alert"><p>{{ contract_notice }}</p></div>{% endif %}
                 <p>Empfänger: <strong>{{ application.person.email }}</strong></p>
                 <form method="post" enctype="multipart/form-data"
