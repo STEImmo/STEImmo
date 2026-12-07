@@ -27,6 +27,8 @@ elif "pull" in a and scenario == "pull-failure":
     sys.exit(1)
 elif "check" in a and scenario == "settings-failure":
     sys.exit(1)
+elif "shell" in a and "CSRF_TRUSTED_ORIGINS" in a[-1]:
+    print("https://deployment.example.net")
 elif "ps" in a:
     print("existing-postgres")
 elif "deployment_preflight" in a:
@@ -53,6 +55,7 @@ elif a[:1] == ["run"] and "json.load" in a[-1]:
 CURL = r"""#!/usr/bin/env python3
 import json, os, sys
 if os.environ.get("SCENARIO") == "https-failure": sys.exit(22)
+assert sys.argv[-1].startswith("https://deployment.example.net/")
 if "--write-out" in sys.argv:
     print("302" if os.environ.get("SCENARIO") == "https-redirect" else "200", end="")
 else:

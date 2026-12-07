@@ -1,4 +1,4 @@
-steimmo-projekt-page.justus.software {
+steimmo.example.org {
 	encode zstd gzip
 
 	handle_path /static/* {

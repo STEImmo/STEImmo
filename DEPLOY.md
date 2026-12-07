@@ -44,7 +44,7 @@ Der Kopierbefehl bricht ab, wenn die Zieldatei bereits existiert. Bei einer best
 | Einstellung | Wert festlegen |
 | --- | --- |
 | `DJANGO_SECRET_KEY`, `DJANGO_DEBUG` | Eigenständiges Produktionsgeheimnis und `0` für Debug. |
-| `DJANGO_ALLOWED_HOSTS`, `DJANGO_CSRF_TRUSTED_ORIGINS` | Öffentlicher Domainname bzw. vollständiger HTTPS-Ursprung. |
+| `DJANGO_ALLOWED_HOSTS`, `DJANGO_CSRF_TRUSTED_ORIGINS` | Öffentlicher Domainname bzw. vollständiger HTTPS-Ursprung. Den für den Release-Check verwendeten Ursprung zuerst angeben, ohne Pfad und ohne abschließenden Schrägstrich. |
 | `STEIMMO_BIND_IP`, `DJANGO_LOGIN_THROTTLE_TRUSTED_PROXY_IPS` | Interne Docker-Host-Adresse für Caddy und anschließend dessen gemessene Quell-IP aus Schritt 3. |
 | `DJANGO_SECURE_HSTS_SECONDS` | Mit `0` beginnen. Nach erfolgreicher HTTPS-Abnahme die freigegebene Dauer in Sekunden setzen. |
 | `POSTGRES_DB`, `POSTGRES_USER`, `POSTGRES_PASSWORD` | Datenbankname, technischer Benutzer und Passwort. |
@@ -52,13 +52,13 @@ Der Kopierbefehl bricht ab, wenn die Zieldatei bereits existiert. Bei einer best
 | `DJANGO_EMAIL_HOST`, `DJANGO_EMAIL_PORT`, `DJANGO_EMAIL_USE_TLS` | SMTP-Server, Port und TLS gemäß Anbieter. |
 | `DJANGO_EMAIL_HOST_USER`, `DJANGO_EMAIL_HOST_PASSWORD`, `DJANGO_DEFAULT_FROM_EMAIL` | Relay-Zugang gemäß Anbieter und freigegebener Standardabsender. |
 | `DJANGO_CALLBACK_RECIPIENTS` | Empfänger für Rückrufwünsche. Vor Aktivierung der Funktion konfigurieren. |
-| `DJANGO_DECISION_NOTIFICATION_ORIGIN` | Für den Erinnerungsversand erforderlich. Öffentlicher HTTPS-Ursprung ohne Pfad, etwa `https://steimmo-projekt-page.justus.software`. |
+| `DJANGO_DECISION_NOTIFICATION_ORIGIN` | Für den Erinnerungsversand erforderlich. Öffentlicher HTTPS-Ursprung ohne Pfad, etwa `https://steimmo.example.org`. |
 
 Eigene Volume-Namen vor dem ersten Release mit `docker volume create VOLUME_NAME` bereitstellen. `VOLUME_NAME` jeweils durch den in der Env eingetragenen PostgreSQL- oder Media-Volume-Namen ersetzen. Bei einer bestehenden Installation die vorhandenen Datenträger übernehmen. Der Bootstrap erstellt die beiden Standard-Volumes.
 
 ## 3. DNS, Caddy und Proxy-Vertrauen einrichten
 
-DNS auf den Zielserver zeigen lassen. Den öffentlichen Static-Pfad `/srv/steimmo/public` schreibgeschützt in Caddy einbinden und den Site-Block aus [ops/caddy-steimmo.caddy](ops/caddy-steimmo.caddy) übernehmen. Das Caddyfile validieren und laden. Die genaue Reihenfolge für die einmalige Neuerstellung des Caddy-Containers steht im [Deployment-ADR](docs/decisions/0018-ghcr-server-deployment.md#root-befehle-für-den-bestätigten-server).
+DNS auf den Zielserver zeigen lassen. Den öffentlichen Static-Pfad `/srv/steimmo/public` schreibgeschützt in Caddy einbinden und den Site-Block aus [ops/caddy-steimmo.caddy](ops/caddy-steimmo.caddy) übernehmen. Im Site-Block `steimmo.example.org` durch die öffentliche Domain und bei Bedarf die interne Bind-Adresse ersetzen. Das Caddyfile validieren und laden. Beim ersten Einbinden des Mounts den Caddy-Dienst aus seinem Compose-Verzeichnis nach erfolgreichem `docker compose config --quiet` einmalig mit `docker compose up -d --no-deps --force-recreate caddy` neu erstellen. Anschließend im Caddy-Container `caddy validate --config /etc/caddy/Caddyfile` und `caddy reload --config /etc/caddy/Caddyfile` ausführen.
 
 Als Administrator mit einem verfügbaren Image-Digest die Proxy-Adresse messen. Containername und Bind-Adresse entsprechen hier dem vorgesehenen Server.
 
@@ -116,7 +116,7 @@ steimmo_manage check --deploy
 
 ## 5. Betriebscheckliste für den Produktionsrollout
 
-[Issue #194](https://github.com/STEImmo/STEImmo/issues/194) beschreibt die Betriebsaufgaben vor dem ersten produktiven Datenbestand. Für jeden Punkt trägt der Betrieb die zuständige Person, die konkrete Entscheidung, die Freigabe und das Datum ein. Nach der Umsetzung kommt ein Link zum Abnahmenachweis hinzu. Technische Sollwerte und Ablageorte dürfen dokumentiert werden. Geheimwerte gehören in die jeweils geschützte Ablage.
+Issue #194 beschreibt die Betriebsaufgaben vor dem ersten produktiven Datenbestand. Für jeden Punkt trägt der Betrieb die zuständige Person, die konkrete Entscheidung, die Freigabe und das Datum ein. Nach der Umsetzung kommt ein Link zum Abnahmenachweis hinzu. Technische Sollwerte und Ablageorte dürfen dokumentiert werden. Geheimwerte gehören in die jeweils geschützte Ablage.
 
 ### Konfiguration vor dem ersten Release
 
@@ -125,12 +125,12 @@ steimmo_manage check --deploy
 | PostgreSQL | Datenbankname, technischer Benutzer, interne Adresse, persistentes Volume und geschützter Ablageort des Passworts | Anwendung verbindet sich mit dem vorgesehenen Konto. PostgreSQL hat keinen veröffentlichten Host-Port. |
 | Django und Secrets | Produktionsprofil `config.settings_production`, `DJANGO_DEBUG=0`, Ablageort des eigenständigen `DJANGO_SECRET_KEY` und der Deploy-Zugangsdaten, jeweils mit verantwortlicher Person | Produktionsprüfung erfolgreich. Server-Env gehört `deploy` und hat Modus `0600`. |
 | SMTP | Host, Port, Verschlüsselung, Relay-Authentifizierung, Standardabsender und Nachweis der Absender- bzw. Domainfreigabe | Nach Freigabe Registrierung und Mitarbeiter-MFA mit einem Testempfänger prüfen. |
-| Domain und Proxy | DNS-Ziel, `DJANGO_ALLOWED_HOSTS`, `DJANGO_CSRF_TRUSTED_ORIGINS`, interne Bind-Adresse, gemessene Caddy-Quell-IP, Cookie-Einstellungen und HSTS-Entscheidung | HTTPS, sichere Cookies und die Client-IP-Erkennung über die tatsächliche Proxy-Kette prüfen. [#133](https://github.com/STEImmo/STEImmo/issues/133), [#134](https://github.com/STEImmo/STEImmo/issues/134) |
+| Domain und Proxy | DNS-Ziel, `DJANGO_ALLOWED_HOSTS`, `DJANGO_CSRF_TRUSTED_ORIGINS`, interne Bind-Adresse, gemessene Caddy-Quell-IP, Cookie-Einstellungen und HSTS-Entscheidung | HTTPS, sichere Cookies und die Client-IP-Erkennung über die tatsächliche Proxy-Kette prüfen. #133, #134 |
 | Dateien | Media-Volume, Schreibrechte des Runtime-Benutzers, Static-Pfad, Größenlimits in Anwendung und Proxy sowie zulässige Dateitypen je Upload | Static-Datei öffentlich abrufen. Berechtigten Zugriff auf private Dateien sowie Ablehnung unberechtigter Abrufe und ungültiger Uploads prüfen. |
 | Feste Vorgaben | Anmeldesperre mit Schwelle und Dauer, Gültigkeitsdauer je Code, Sprache und Anwendungszeitzone | Freigegebene Werte mit Code und Produktionskonfiguration abgleichen. |
-| Erstzugang | Verfahren zur sicheren Übergabe, vorgesehene Rolle und Rechte des ersten Verwaltungskontos sowie Trennung von Produktion, Demo und Entwicklung | Anmeldung, MFA und Zugriff mit der vorgesehenen Rolle prüfen. Demo-Daten und Demo-Mailbetrieb separat prüfen. [#144](https://github.com/STEImmo/STEImmo/issues/144) |
+| Erstzugang | Verfahren zur sicheren Übergabe, vorgesehene Rolle und Rechte des ersten Verwaltungskontos sowie Trennung von Produktion, Demo und Entwicklung | Anmeldung, MFA und Zugriff mit der vorgesehenen Rolle prüfen. Demo-Daten und Demo-Mailbetrieb separat prüfen. #144 |
 
-Die [Env-Vorlage](docker/.env.prod.example) ist die Referenz für Variablennamen. Die Produktionsdatei liegt unter `/srv/steimmo/shared/.env`. Technische Mail- und Sicherheitsvorgaben werden durch den Betrieb gepflegt. [#184](https://github.com/STEImmo/STEImmo/issues/184), [#196](https://github.com/STEImmo/STEImmo/issues/196)
+Die [Env-Vorlage](docker/.env.prod.example) ist die Referenz für Variablennamen. Die Produktionsdatei liegt unter `/srv/steimmo/shared/.env`. Technische Mail- und Sicherheitsvorgaben werden durch den Betrieb gepflegt. #184, #196
 
 ### Ersten Benutzerverwalter anlegen
 
@@ -165,7 +165,7 @@ Das Anfangspasswort sicher an die zuständige Person übergeben und Anmeldung, M
 | Backups | Verantwortliche Person, Rhythmus, geschütztes Sicherungsziel und Aufbewahrung für PostgreSQL und Media. Eigenständige Sicherungen zusätzlich zu den Volumes vorsehen. Für beide Datenquellen einen Restore in einer getrennten Testumgebung mit Datum und Ergebnis nachweisen. |
 | Rotation | Zuständigkeit, geschützter Ablageort und Ablauf für Änderungen an Konfiguration, Secrets und Zugangsdaten dokumentieren. |
 | Aufbewahrung | Fachlich freigegebene Vorgaben separat für Bewerbungen, Dokumente, Übergabeprotokolle und technische Logs festhalten. Fehlende Entscheidungen als offen führen. Automatische Löschung und automatischer Restore liegen außerhalb dieses Rollout-Auftrags. |
-| Benachrichtigungen | Erst nach Umsetzung und Freigabe von Ablauf, Erinnerungen und Verwaltungszusammenfassung den gemeinsamen Django-Management-Command einplanen. Dann Command und Argumente, Zuständigkeit, Takt, Zeitzone, Schutz vor parallelen Läufen, Vorschau ohne Versand und Fehlernachweis dokumentieren. Demo bleibt ohne echten Versand. [#200](https://github.com/STEImmo/STEImmo/issues/200), [#203](https://github.com/STEImmo/STEImmo/issues/203), [#204](https://github.com/STEImmo/STEImmo/issues/204) |
+| Benachrichtigungen | Erst nach Umsetzung und Freigabe von Ablauf, Erinnerungen und Verwaltungszusammenfassung den gemeinsamen Django-Management-Command einplanen. Dann Command und Argumente, Zuständigkeit, Takt, Zeitzone, Schutz vor parallelen Läufen, Vorschau ohne Versand und Fehlernachweis dokumentieren. Demo bleibt ohne echten Versand. #200, #203, #204 |
 
 ### Erinnerungsversand prüfen und freigeben
 

@@ -130,6 +130,9 @@ fi
 
 # Reject placeholder settings before the first database is initialized.
 compose run --rm --no-deps -T web python manage.py check --deploy --fail-level WARNING
+public_url=$(compose run --rm --no-deps -T web python manage.py shell --verbosity 0 -c \
+    'from django.conf import settings; print(next(iter(settings.CSRF_TRUSTED_ORIGINS), ""))')
+[[ $public_url =~ ^https://[a-zA-Z0-9.-]+(:[0-9]+)?$ ]] || fail 'Erster CSRF-Ursprung muss die öffentliche HTTPS-Adresse sein.'
 
 # Never recreate a running database during an application release.
 if [[ -z $(compose ps --status running --quiet postgres) ]]; then
@@ -181,7 +184,6 @@ switched=1
 switch_current "$release"
 
 phase=https
-public_url=https://steimmo-projekt-page.justus.software
 curl --fail --silent --show-error --retry 3 --retry-delay 2 --max-time 15 \
     "$public_url/health/" > "$release/health.json"
 docker run --rm --interactive --entrypoint python "$image" -c \

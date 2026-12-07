@@ -32,4 +32,4 @@ fi
 printf 'Projekt vorbereitet. shared/.env mit Modus 0600 einrichten.\n'
 printf 'Proxy-Quelladresse mit ops/proxy-source.sh messen; keine Gateway-IP raten.\n'
 printf 'Caddy benötigt ausschließlich /srv/steimmo/public als Read-only-Mount.\n'
-printf 'Danach als %s neu anmelden und gegebenenfalls docker login ghcr.io ausführen.\n' "$user"
+printf 'Danach als %s neu anmelden und gegebenenfalls docker login REGISTRY ausführen.\n' "$user"

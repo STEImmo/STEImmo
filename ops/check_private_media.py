@@ -155,7 +155,7 @@ def verify_denied(status, headers, body, expected_hash, *, canonical):
 
 
 def local_config(source):
-    site = "steimmo-projekt-page.justus.software {"
+    site = "steimmo.example.org {"
     upstream = "reverse_proxy 172.17.0.1:8010"
     if source.count(site) != 1 or source.count(upstream) != 1:
         raise RuntimeError("Site snippet changed; review the localhost substitutions")

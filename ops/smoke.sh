@@ -74,7 +74,7 @@ docker volume create "$public_volume" > /dev/null
 docker network create "$STEIMMO_NETWORK_NAME" > /dev/null
 docker network create "$proxy_network" > /dev/null
 # Use the actual site snippet, with an isolated local TLS authority for the smoke test.
-sed -e 's/steimmo-projekt-page.justus.software/localhost/' \
+sed -e 's/steimmo.example.org/localhost/' \
     -e "s/172.17.0.1:8010/$proxy_host:8010/" \
     -e '/^localhost {/a\
     tls internal
