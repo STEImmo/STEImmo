@@ -13,7 +13,7 @@ mode=${5:-production}
 [[ $root =~ ^/[a-zA-Z0-9/_-]+$ && $root != / ]] || fail 'Ungültiger Projektpfad.'
 [[ $commit =~ ^[a-f0-9]{40}$ ]] || fail 'Ungültiger Commit.'
 [[ $release_id =~ ^${commit}-[0-9]+-[0-9]+$ ]] || fail 'Ungültige Release-ID.'
-[[ $image =~ ^ghcr\.io/steimmo/steimmo@sha256:[a-f0-9]{64}$ ]] || fail 'Image-Digest fehlt.'
+[[ $image =~ ^[a-z0-9][a-z0-9.-]*(:[0-9]+)?(/[a-z0-9]+([._-]+[a-z0-9]+)*)+@sha256:[a-f0-9]{64}$ ]] || fail 'Image-Digest fehlt.'
 [[ $(uname -m) == aarch64 ]] || fail 'Dieses Deployment benötigt einen ARM64-Server.'
 for tool in docker curl flock realpath; do command -v "$tool" >/dev/null || fail "$tool fehlt."; done
 
@@ -130,6 +130,9 @@ fi
 
 # Reject placeholder settings before the first database is initialized.
 compose run --rm --no-deps -T web python manage.py check --deploy --fail-level WARNING
+public_url=$(compose run --rm --no-deps -T web python manage.py shell --verbosity 0 -c \
+    'from django.conf import settings; print(next(iter(settings.CSRF_TRUSTED_ORIGINS), ""))')
+[[ $public_url =~ ^https://[a-zA-Z0-9.-]+(:[0-9]+)?$ ]] || fail 'Erster CSRF-Ursprung muss die öffentliche HTTPS-Adresse sein.'
 
 # Never recreate a running database during an application release.
 if [[ -z $(compose ps --status running --quiet postgres) ]]; then
@@ -181,7 +184,6 @@ switched=1
 switch_current "$release"
 
 phase=https
-public_url=https://steimmo-projekt-page.justus.software
 curl --fail --silent --show-error --retry 3 --retry-delay 2 --max-time 15 \
     "$public_url/health/" > "$release/health.json"
 docker run --rm --interactive --entrypoint python "$image" -c \

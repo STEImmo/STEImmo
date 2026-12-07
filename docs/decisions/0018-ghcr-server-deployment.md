@@ -9,6 +9,16 @@ für den aktuellen Server die Annahme eines produktiven Einsatzes. Die unten
 beschriebenen SMTP-Anforderungen gelten für das Produktionsprofil; die Demo
 benötigt keinen echten Mailzugang und verwendet eigene Datenvolumes.
 
+## Ergänzung: Manueller Rollout mit eigener OCI-Registry
+
+Der Betrieb kann das Runtime-Image auf einem eigenen Build-Rechner erstellen
+und in einer eigenen OCI-Registry veröffentlichen. Für diesen Weg stellt der
+Betreiber dem Zielserver die Release-Dateien aus demselben Commit bereit.
+Der Server verwendet weiterhin den unveränderlichen Image-Digest und prüft
+ARM64 sowie das OCI-Label mit der Commit-ID. Die [manuelle Anleitung](../../DEPLOY.md)
+beschreibt die ausführbaren Schritte. Der vorhandene Workflow kann seinen
+bisherigen GHCR-Pfad weiterhin verwenden.
+
 ## Kontext und Ziel
 
 Der Django-Monolith soll durch GitHub Actions geprüft, als Docker-Image in
@@ -21,7 +31,7 @@ Vom Betreiber bestätigte Rahmenbedingungen:
 
 | Einstellung | Wert |
 |---|---|
-| Domain | `steimmo-projekt-page.justus.software` |
+| Domain | `steimmo.example.org` |
 | Betriebssystem | Ubuntu, genaue Version noch offen |
 | Prozessor | ARM; geplant ist `linux/arm64`, vor Einrichtung mit `uname -m` bestätigen |
 | Caddy | vorhandener Container `n8n-docker-caddy-1`, Netzwerk `n8n-docker_default` |
@@ -338,8 +348,8 @@ Für Produktion erforderlich:
 - `DJANGO_DEBUG=0`, ein unabhängiger starker `DJANGO_SECRET_KEY` und sichere
   Datenbankzugangsdaten. Fehlende oder bekannte Entwicklungswerte führen
   zum Abbruch, statt auf Defaults zurückzufallen.
-- `DJANGO_ALLOWED_HOSTS=steimmo-projekt-page.justus.software` und
-  `DJANGO_CSRF_TRUSTED_ORIGINS=https://steimmo-projekt-page.justus.software`.
+- `DJANGO_ALLOWED_HOSTS=steimmo.example.org` und
+  `DJANGO_CSRF_TRUSTED_ORIGINS=https://steimmo.example.org`.
 - Sichere Session- und CSRF-Cookies sowie HTTPS-Umleitung über bewusst
   eingeführte Produktionssettings. HSTS erst nach geprüfter HTTPS-Funktion
   aktivieren; kein pauschales `includeSubDomains` oder Preload.
@@ -371,7 +381,7 @@ Einträge in der `.env` bewirken bisher keine Änderung.
 Geplanter projektbezogener Block im administrativ verwalteten Caddyfile:
 
 ~~~caddyfile
-steimmo-projekt-page.justus.software {
+steimmo.example.org {
     encode zstd gzip
 
     handle_path /static/* {
