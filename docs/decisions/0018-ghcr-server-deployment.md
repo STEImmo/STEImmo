@@ -9,6 +9,16 @@ für den aktuellen Server die Annahme eines produktiven Einsatzes. Die unten
 beschriebenen SMTP-Anforderungen gelten für das Produktionsprofil; die Demo
 benötigt keinen echten Mailzugang und verwendet eigene Datenvolumes.
 
+## Ergänzung: Manueller Rollout mit eigener OCI-Registry
+
+Der Betrieb kann das Runtime-Image auf einem eigenen Build-Rechner erstellen
+und in einer eigenen OCI-Registry veröffentlichen. Für diesen Weg stellt der
+Betreiber dem Zielserver die Release-Dateien aus demselben Commit bereit.
+Der Server verwendet weiterhin den unveränderlichen Image-Digest und prüft
+ARM64 sowie das OCI-Label mit der Commit-ID. Die [manuelle Anleitung](../../DEPLOY.md)
+beschreibt die ausführbaren Schritte. Der vorhandene Workflow kann seinen
+bisherigen GHCR-Pfad weiterhin verwenden.
+
 ## Kontext und Ziel
 
 Der Django-Monolith soll durch GitHub Actions geprüft, als Docker-Image in

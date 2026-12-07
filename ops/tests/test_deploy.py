@@ -10,7 +10,7 @@ from pathlib import Path
 
 PROJECT = Path(__file__).resolve().parents[2]
 COMMIT = "a" * 40
-IMAGE = "ghcr.io/steimmo/steimmo@sha256:" + "b" * 64
+IMAGE = "registry.example.org:5000/immobilien/steimmo@sha256:" + "b" * 64
 RELEASE = COMMIT + "-123-1"
 
 DOCKER = r"""#!/usr/bin/env python3
@@ -251,7 +251,7 @@ assert "test-password" not in open(os.environ["SSH_ASKPASS"]).read()
                 "DEPLOY_HOST": "178.104.51.71",
                 "DEPLOY_SSH_PASSWORD": "test-password",
                 "DEPLOY_KNOWN_HOSTS": "test-only-host-key",
-                "STEIMMO_IMAGE": IMAGE,
+                "STEIMMO_IMAGE": "ghcr.io/steimmo/steimmo@sha256:" + "b" * 64,
                 "GITHUB_SHA": COMMIT,
                 "GITHUB_RUN_ID": "123",
                 "GITHUB_RUN_ATTEMPT": "1",

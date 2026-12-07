@@ -1,6 +1,21 @@
 # STEImmo deployen
 
-Diese Anleitung beschreibt den Produktionsrollout auf Ubuntu ARM64 mit Docker Compose, GHCR und dem vorhandenen Caddy. Serveränderungen, der erste Release und echter E-Mail-Versand brauchen eine Betriebsfreigabe.
+Diese Anleitung beschreibt den Produktionsrollout auf Ubuntu ARM64 mit Docker Compose, einer eigenen OCI-Registry und dem vorhandenen Caddy. Serveränderungen, der erste Release und echter E-Mail-Versand brauchen eine Betriebsfreigabe.
+
+## 0. Release bereitstellen
+
+Auf dem Build-Rechner einen sauberen Checkout des gewünschten Commits verwenden. Die Registry-Adresse im Beispiel durch die eigene Registry ersetzen, dort mit Schreibrechten anmelden und das ARM64-Image veröffentlichen.
+
+```bash
+steimmo_commit=$(git rev-parse HEAD)
+steimmo_repository=registry.example.org/immobilien/steimmo
+docker buildx build --platform linux/arm64 --target runtime \
+  --label "org.opencontainers.image.revision=$steimmo_commit" \
+  --tag "$steimmo_repository:$steimmo_commit" --push .
+docker buildx imagetools inspect "$steimmo_repository:$steimmo_commit"
+```
+
+Den angezeigten Digest zusammen mit dem vollständigen Commit in den Release-Nachweis übernehmen. Für das Deployment die Referenz `registry.example.org/immobilien/steimmo@sha256:<digest>` verwenden. Dem Betreiber für denselben Commit die Dateien `ops/bootstrap-server.sh`, `ops/proxy-source.sh`, `ops/caddy-steimmo.caddy`, `ops/deploy.sh`, `docker/compose.prod.yaml` und `docker/.env.prod.example` mit diesen relativen Pfaden bereitstellen. Das Release-Verzeichnis auf dem Zielserver muss für `deploy` lesbar sein.
 
 ## 1. Zielserver vorbereiten
 
@@ -10,11 +25,11 @@ Docker Engine und das Compose-Plugin bereitstellen. Architektur mit `uname -m` p
 bash ops/bootstrap-server.sh deploy
 ```
 
-Das Skript legt Verzeichnisse unter `/srv/steimmo`, das Produktionsnetzwerk und benannte Volumes an. Bei privatem GHCR-Paket richtet der Benutzer `deploy` den Registry-Zugang mit Leserechten ein. Die [Serverbefehle im ADR](docs/decisions/0018-ghcr-server-deployment.md#einmalige-inbetriebnahme) enthalten die Details zum Registry-Login und Proxy.
+Das Skript legt Verzeichnisse unter `/srv/steimmo`, das Produktionsnetzwerk und benannte Volumes an. Bei einer privaten Registry meldet sich `deploy` mit einem Lesezugang per `docker login REGISTRY` an. Das Image vor der Proxy-Messung als `deploy` per Digest laden, damit es dem Docker-Dienst bereits vorliegt.
 
 ## 2. Django-Konfiguration und Produktions-Env anlegen
 
-`docker/compose.prod.yaml` setzt `DJANGO_SETTINGS_MODULE=config.settings_production`. [config/settings_production.py](config/settings_production.py) und die Basisdatei `config/settings.py` kommen bereits im Release-Image mit. Die standortspezifischen Werte werden in `/srv/steimmo/shared/.env` eingetragen. Bei der Erstinstallation den folgenden Befehl vom Stammverzeichnis eines Repository-Checkouts auf dem Zielserver ausführen. Die Vorlage liegt dort unter `docker/.env.prod.example`.
+`docker/compose.prod.yaml` setzt `DJANGO_SETTINGS_MODULE=config.settings_production`. [config/settings_production.py](config/settings_production.py) und die Basisdatei `config/settings.py` kommen bereits im Release-Image mit. Die standortspezifischen Werte werden in `/srv/steimmo/shared/.env` eingetragen. Bei der Erstinstallation den folgenden Befehl vom Stammverzeichnis der bereitgestellten Release-Dateien auf dem Zielserver ausführen. Die Vorlage liegt dort unter `docker/.env.prod.example`.
 
 ```bash
 sudo -u deploy bash -c '
@@ -45,25 +60,26 @@ Eigene Volume-Namen vor dem ersten Release mit `docker volume create VOLUME_NAME
 
 DNS auf den Zielserver zeigen lassen. Den öffentlichen Static-Pfad `/srv/steimmo/public` schreibgeschützt in Caddy einbinden und den Site-Block aus [ops/caddy-steimmo.caddy](ops/caddy-steimmo.caddy) übernehmen. Das Caddyfile validieren und laden. Die genaue Reihenfolge für die einmalige Neuerstellung des Caddy-Containers steht im [Deployment-ADR](docs/decisions/0018-ghcr-server-deployment.md#root-befehle-für-den-bestätigten-server).
 
-Als Administrator mit einem verfügbaren GHCR-Image-Digest die Proxy-Adresse messen. Containername und Bind-Adresse entsprechen hier dem vorgesehenen Server.
+Als Administrator mit einem verfügbaren Image-Digest die Proxy-Adresse messen. Containername und Bind-Adresse entsprechen hier dem vorgesehenen Server.
 
 ```bash
-bash ops/proxy-source.sh n8n-docker-caddy-1 172.17.0.1 'ghcr.io/steimmo/steimmo@sha256:<digest>'
+bash ops/proxy-source.sh n8n-docker-caddy-1 172.17.0.1 'registry.example.org/immobilien/steimmo@sha256:<digest>'
 ```
 
 Die Ausgabe in `DJANGO_LOGIN_THROTTLE_TRUSTED_PROXY_IPS` eintragen. Nach einer späteren Neuerstellung des Proxys die Adresse erneut prüfen.
 
 ## 4. Release auf dem Server ausrollen und abnehmen
 
-Nach Betriebsfreigabe als `deploy` im Stammverzeichnis des Checkouts für das vorgesehene Release ausführen. Bei der Eingabe den Digest des für genau diesen Commit bereitgestellten ARM64-Images verwenden.
+Nach Betriebsfreigabe als `deploy` im Stammverzeichnis der bereitgestellten Release-Dateien ausführen. Bei der Eingabe den Digest des für genau diesen Commit bereitgestellten ARM64-Images verwenden.
 
 ```bash
 (
   set -e
   steimmo_root=/srv/steimmo
-  steimmo_commit=$(git rev-parse HEAD)
+  read -r -p 'Vollständiger Commit aus dem Release-Nachweis: ' steimmo_commit
+  [[ $steimmo_commit =~ ^[a-f0-9]{40}$ ]] || exit 1
   steimmo_release="$steimmo_commit-$(date +%s)-$$"
-  read -r -p 'Vollständige GHCR-Image-Referenz mit Digest: ' steimmo_image
+  read -r -p 'Vollständige Registry-Image-Referenz mit Digest: ' steimmo_image
   steimmo_incoming="$steimmo_root/incoming/$steimmo_release"
 
   mkdir -m 700 -- "$steimmo_incoming"

@@ -13,7 +13,7 @@ mode=${5:-production}
 [[ $root =~ ^/[a-zA-Z0-9/_-]+$ && $root != / ]] || fail 'Ungültiger Projektpfad.'
 [[ $commit =~ ^[a-f0-9]{40}$ ]] || fail 'Ungültiger Commit.'
 [[ $release_id =~ ^${commit}-[0-9]+-[0-9]+$ ]] || fail 'Ungültige Release-ID.'
-[[ $image =~ ^ghcr\.io/steimmo/steimmo@sha256:[a-f0-9]{64}$ ]] || fail 'Image-Digest fehlt.'
+[[ $image =~ ^[a-z0-9][a-z0-9.-]*(:[0-9]+)?(/[a-z0-9]+([._-]+[a-z0-9]+)*)+@sha256:[a-f0-9]{64}$ ]] || fail 'Image-Digest fehlt.'
 [[ $(uname -m) == aarch64 ]] || fail 'Dieses Deployment benötigt einen ARM64-Server.'
 for tool in docker curl flock realpath; do command -v "$tool" >/dev/null || fail "$tool fehlt."; done
 
