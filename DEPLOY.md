@@ -4,7 +4,7 @@ Diese Anleitung beschreibt den Produktionsrollout auf Ubuntu ARM64 mit Docker Co
 
 ## 0. Release bereitstellen
 
-Auf dem Build-Rechner einen sauberen Checkout des gewünschten Commits verwenden. Die Registry-Adresse im Beispiel durch die eigene Registry ersetzen, dort mit Schreibrechten anmelden und das ARM64-Image veröffentlichen.
+Auf dem Build-Rechner einen sauberen Checkout des gewünschten Commits und einen Buildx-Builder mit Unterstützung für `linux/arm64` verwenden. Das geht nativ auf ARM64 oder mit einem entsprechend eingerichteten Builder, etwa mit QEMU auf x86. Vor dem Build mit `docker buildx inspect --bootstrap` prüfen, ob `linux/arm64` in der Plattformliste steht. [Docker-Dokumentation zu Multi-Plattform-Builds](https://docs.docker.com/build/building/multi-platform/) Die Registry-Adresse im Beispiel durch die eigene Registry ersetzen, dort mit Schreibrechten anmelden und das ARM64-Image veröffentlichen.
 
 ```bash
 steimmo_commit=$(git rev-parse HEAD)
@@ -18,6 +18,8 @@ docker buildx imagetools inspect "$steimmo_repository:$steimmo_commit"
 Den angezeigten Digest zusammen mit dem vollständigen Commit in den Release-Nachweis übernehmen. Für das Deployment die Referenz `registry.example.org/immobilien/steimmo@sha256:<digest>` verwenden. Dem Betreiber für denselben Commit die Dateien `ops/bootstrap-server.sh`, `ops/proxy-source.sh`, `ops/caddy-steimmo.caddy`, `ops/deploy.sh`, `docker/compose.prod.yaml` und `docker/.env.prod.example` mit diesen relativen Pfaden bereitstellen. Das Release-Verzeichnis auf dem Zielserver muss für `deploy` lesbar sein.
 
 ## 1. Zielserver vorbereiten
+
+Für die Produktion einen eigenen Docker-Host verwenden, zum Beispiel eine separate Ubuntu-ARM64-VM. Vor dem Bootstrap prüfen, ob auf dem Zielhost bereits eine STEImmo-Demo läuft. Dazu `docker compose ls --all` prüfen und bei einem vorhandenen aktiven Release `/srv/steimmo/current/mode.txt` lesen. Bei `demo` oder unklarer Zuordnung zuerst eine getrennte Zielumgebung bereitstellen oder einen gesondert freigegebenen Umstieg planen. Ein anderer Ordner auf demselben Docker-Host reicht für den Parallelbetrieb nicht, weil beide Umgebungen den Compose-Projektnamen `steimmo` und Port 8010 verwenden.
 
 Docker Engine und das Compose-Plugin bereitstellen. Architektur mit `uname -m` prüfen und sicherstellen, dass der interne Port 8010 frei ist. Mit den Betriebsdateien aus dem vorgesehenen Release als Administrator ausführen.
 
