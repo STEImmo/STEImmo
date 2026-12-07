@@ -644,6 +644,60 @@ class HandoverProtocolViewsTests(TestCase):
             f'data-draft-key-to-clear="{draft_storage_key}"',
         )
 
+    def test_concurrent_apartment_change_preserves_create_and_edit_drafts(self) -> None:
+        move_target = Wohnung.objects.create(etage=2, wohnungsnummer="2.05", gebaeudenummer="1")
+        lock_person = application_views._lock_handover_person
+
+        def move_before_save(form):
+            Person.objects.filter(pk=self.person.pk).update(wohnung=move_target)
+            lock_person(form)
+
+        for action in ("create", "edit"):
+            with self.subTest(action=action):
+                Person.objects.filter(pk=self.person.pk).update(wohnung=self.wohnung)
+                scope = action
+                kwargs = {}
+                if action == "edit":
+                    protocol = Protokoll.objects.create(
+                        wohnung=self.wohnung,
+                        person=self.person,
+                        protokoll_typ=ProtokollTyp.MOVE_IN,
+                        uebergabe_status=UebergabeStatus.RENOVATED,
+                        abnahme_status=AbnahmeStatus.ACCEPTED,
+                        zaehlerstand_wasser_kalt=Decimal("1.00"),
+                        zaehlerstand_wasser_warm=Decimal("2.00"),
+                        zaehlerstand_heizung=Decimal("3.00"),
+                        zaehlerstand_strom=Decimal("4.00"),
+                    )
+                    scope = f"edit:{protocol.pk}"
+                    kwargs = {"protocol_id": protocol.pk}
+
+                draft_response = self.client.post(
+                    reverse("wohnungsverwaltung:handover_protocol_draft_save"),
+                    data=json.dumps({"scope": scope, "draft": self.draft_data()}),
+                    content_type="application/json",
+                )
+                self.assertEqual(draft_response.status_code, 200)
+                drafts_before = list(ProtokollEntwurf.objects.order_by("pk").values())
+                protocols_before = list(Protokoll.objects.order_by("pk").values())
+
+                data = self.valid_form_data()
+                data["zaehlerstand_strom"] = "99.90"
+                with mock.patch.object(
+                    application_views, "_lock_handover_person", side_effect=move_before_save
+                ) as save:
+                    response = self.client.post(
+                        reverse(f"wohnungsverwaltung:handover_protocol_{action}", kwargs=kwargs),
+                        data,
+                    )
+
+                save.assert_called_once()
+                self.assertContains(response, "Die Wohnungszuordnung wurde zwischenzeitlich")
+                self.assertEqual(
+                    list(ProtokollEntwurf.objects.order_by("pk").values()), drafts_before
+                )
+                self.assertEqual(list(Protokoll.objects.order_by("pk").values()), protocols_before)
+
     def test_room_checklist_uses_a_large_finding_field_and_supports_deletion(self) -> None:
         finding_field = InlineRoomChecklistFormSet().empty_form.fields["wert"]
 

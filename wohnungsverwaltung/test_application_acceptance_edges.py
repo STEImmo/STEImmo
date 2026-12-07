@@ -247,14 +247,14 @@ class ApplicationAcceptanceEdgeTests(TestCase):
         )
         self.assertEqual(mail.outbox, [])
 
-    def test_explicit_repeated_send_is_a_new_attempt_and_does_not_repeat_acceptance(self):
+    def test_repeated_send_keeps_one_success_and_one_acceptance(self):
         for _ in range(2):
             self.assertEqual(
                 self.client.post(self.url("send_contract"), self.contract_data()).status_code, 302
             )
-        self.assertEqual(len(mail.outbox), 2)
+        self.assertEqual(len(mail.outbox), 1)
         self.assertEqual(self.application.review_events.filter(kind="accepted").count(), 1)
-        self.assertEqual(self.application.review_events.filter(kind="contract_sent").count(), 2)
+        self.assertEqual(self.application.review_events.filter(kind="contract_sent").count(), 1)
 
 
 class ConcurrentApplicationAcceptanceTests(TransactionTestCase):

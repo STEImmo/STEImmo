@@ -6,7 +6,8 @@
             <p>Vermietung abgeschlossen.</p>
         {% elif application.person.user.is_active %}
             <p>Mieterkonto: <strong>{{ application.person.user.get_username }}</strong></p>
-            <p>Die Wohnung und der hier hochgeladene Mietvertrag werden für dieses Konto freigegeben.</p>
+            <p>Die Wohnung und der für den Abschluss verwendete Mietvertrag werden für dieses Konto freigegeben.</p>
+            <p>Beim Abschluss werden die übrigen offenen Bewerbungen für diese Wohnung abgelehnt. Berechtigte Bewerber erhalten eine E-Mail.</p>
             <form method="post" enctype="multipart/form-data"
                   action="{% url 'wohnungsverwaltung:employee_rental_complete' application.pk %}"
                   class="uk-form-stacked">

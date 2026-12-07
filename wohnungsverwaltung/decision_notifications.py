@@ -10,7 +10,6 @@ from django.conf import settings
 from django.contrib.auth import get_user_model
 from django.core.mail import send_mail
 from django.db import transaction
-from django.template.loader import render_to_string
 from django.urls import reverse
 
 from .access import EMPLOYEE_ACCESS_PERMISSION, TENANT_ACCESS_PERMISSION
@@ -43,6 +42,44 @@ def _application_message(notice, recipient):
     application = Bewerbung.objects.filter(pk=notice.object_id).select_related("person").first()
     if application is None:
         return None
+    if notice.kind == "rental_completed":
+        rental = Rental.objects.for_tenant(recipient).filter(application=application).first()
+        if (
+            rental
+            and str(rental.pk) == notice.version
+            and rental.contract_pdf
+            and recipient.has_perm(TENANT_ACCESS_PERMISSION)
+            and application.person.wohnung_id == rental.wohnung_id
+        ):
+            return (
+                "Ihre Vermietung ist abgeschlossen",
+                f"Die Vermietung für {application.wohnung} ist abgeschlossen. "
+                "Ihr Mietvertrag ist in Ihrem Konto verfügbar.",
+                "Mietvertrag im Konto öffnen",
+                reverse("wohnungsverwaltung:tenant_rental_contract", args=[application.pk]),
+            )
+        return None
+    if notice.kind == "contract_return_recorded":
+        event = application.review_events.filter(
+            kind=ApplicationReviewEvent.Kind.CONTRACT_RETURN_RECORDED
+        ).first()
+        if (
+            event
+            and str(event.pk) == notice.version
+            and recipient.has_perm(EMPLOYEE_ACCESS_PERMISSION)
+            and application.acceptance_eligible
+            and application.accepted_at
+            and not Rental.objects.filter(application=application).exists()
+        ):
+            return (
+                "Mietvertrag zurückerhalten",
+                f"Der Vertragsrücklauf von {application.person} für {application.wohnung} wurde "
+                "erfasst. Prüfen Sie den Vertrag und schließen Sie die Vermietung ab, "
+                "sobald alle Voraussetzungen erfüllt sind.",
+                "Bewerbung in der Verwaltung öffnen",
+                reverse("wohnungsverwaltung:employee_application_detail", args=[application.pk]),
+            )
+        return None
     if notice.kind == "application_withdrawn":
         if str(application.interest_withdrawn_at) == notice.version and recipient.has_perm(
             EMPLOYEE_ACCESS_PERMISSION
@@ -55,7 +92,7 @@ def _application_message(notice, recipient):
             )
             return (
                 "Bewerbung zurückgezogen",
-                f"{withdrawal} Prüfen Sie den Vorgang, "
+                f"{withdrawal} Wohnung: {application.wohnung}. Prüfen Sie den Vorgang, "
                 "falls bereits weitere Schritte für diese Bewerbung geplant waren.",
                 "Bewerbung in der Verwaltung öffnen",
                 reverse("wohnungsverwaltung:employee_application_detail", args=[application.pk]),
@@ -65,16 +102,25 @@ def _application_message(notice, recipient):
         return None
     if notice.kind == "application_rejected":
         rejection = application.review_events.filter(
-            kind=ApplicationReviewEvent.Kind.OCCUPANCY_DECLINED
+            kind__in=(
+                ApplicationReviewEvent.Kind.OCCUPANCY_DECLINED,
+                ApplicationReviewEvent.Kind.UNIT_RENTED_DECLINED,
+            ),
         ).first()
         if (
             application.status == BewerbungStatus.DECLINED
-            and str(rejection.pk if rejection else "") == notice.version
+            and rejection is not None
+            and str(rejection.pk) == notice.version
         ):
+            body = f"Ihre Bewerbung für {application.wohnung} wurde abgelehnt."
+            if rejection.kind == ApplicationReviewEvent.Kind.UNIT_RENTED_DECLINED:
+                body = (
+                    f"{application.wohnung} wurde anderweitig vermietet. "
+                    "Ihre Bewerbung ist damit abgeschlossen."
+                )
             return (
                 "Entscheidung zu Ihrer Bewerbung",
-                "Ihre Bewerbung wurde abgelehnt. Für diese Bewerbung müssen Sie nichts tun. "
-                "Den Status sehen Sie unter „Meine Bewerbungen“.",
+                f"{body} Sie müssen nichts tun. Den Status sehen Sie unter „Meine Bewerbungen“.",
                 "Meine Bewerbungen öffnen",
                 reverse("wohnungsverwaltung:pre_application_list"),
             )
@@ -91,7 +137,8 @@ def _application_message(notice, recipient):
     ):
         return (
             "Ihre Bewerbung wurde angenommen",
-            "Die Verwaltung hat Ihre Bewerbung angenommen. Warten Sie auf den Mietvertrag. "
+            f"Die Verwaltung hat Ihre Bewerbung für {application.wohnung} angenommen. "
+            "Warten Sie auf den Mietvertrag. "
             "Den aktuellen Stand können Sie in Ihrer Bewerbung einsehen.",
             "Eigene Hauptbewerbung öffnen",
             reverse("wohnungsverwaltung:main_application_status", args=[application.pk]),
@@ -142,7 +189,7 @@ def queue_decision_notification(kind, object_id, version, recipient_id=None, *, 
     accounts = get_user_model().objects
     recipients = (
         accounts.with_perm(EMPLOYEE_ACCESS_PERMISSION)
-        if kind == "application_withdrawn"
+        if kind in {"application_withdrawn", "contract_return_recorded"}
         else accounts.filter(pk=recipient_id)
     )
     if kind in USER_MAIL_TYPES:
@@ -217,14 +264,8 @@ def _deliver_decision_notification(notice_id):
 
     subject, body, link_label, path = message
     link_url = f"{origin}{path}"
-    html = None
     if path:
-        html = render_to_string(
-            "wohnungsverwaltung/email/notification_link.html",
-            {"body": body, "link_label": link_label, "link_url": link_url},
-        )
         body = f"{body}\n\n{link_label}: {link_url}"
-    # HTML rendering can outlast a reassignment, address change or opt-out.
     # Read current access and settings outside the reservation transaction.
     current = (
         DecisionNotification.objects.filter(pk=notice.pk, status=states.SENDING)
@@ -251,7 +292,6 @@ def _deliver_decision_notification(notice_id):
             body,
             None,
             [current.recipient.email],
-            html_message=html,
         ):
             outcome = states.SENT
     except (SMTPRecipientsRefused, SMTPResponseException, ConnectionRefusedError) as error:

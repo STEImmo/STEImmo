@@ -104,3 +104,12 @@ laufen bis zu diesem gemeinsamen Stand und prüfen aus beiden Zweigen den Erhalt
 vorhandener Benachrichtigungen, persönlicher Einstellungen, des Zeitpunkts der
 Erinnerungsauswahl und vorgemerkter Aufgaben der Tageszusammenfassung. Die
 bestehenden Prüfungen für Verträge und Kontozuordnungen bleiben erhalten.
+
+Bei der Annahme wird die Person derselben Wohnung vorläufig zugeordnet. Eine
+bestehende abweichende Zuordnung, eine andere offene Zusage für diese Wohnung
+oder eine abgeschlossene Vermietung muss vorher geklärt werden. Ein Rückzug
+löst die bei Annahme entstandene Zuordnung wieder, solange sie unverändert ist
+und kein offenes oder gesperrtes Übergabeprotokoll für Person und Wohnung vorliegt.
+Das Profil zeigt bereits bei der Zusage die Wohnung, den aktuellen nächsten
+Schritt und den Link zur Hauptbewerbung. Mieterrechte und der Wohnungsstatus
+„Vermietet“ werden weiterhin erst beim Vermietungsabschluss gesetzt.

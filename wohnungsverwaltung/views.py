@@ -14,7 +14,7 @@ from django.contrib.auth.decorators import login_required
 from django.contrib.auth.models import Group
 from django.contrib.sessions.models import Session
 from django.core.exceptions import PermissionDenied, ValidationError
-from django.core.mail import EmailMultiAlternatives
+from django.core.mail import EmailMessage
 from django.core.paginator import Paginator
 from django.core.validators import validate_email
 from django.db import DatabaseError, IntegrityError, transaction
@@ -42,7 +42,6 @@ from django.http import (
     QueryDict,
 )
 from django.shortcuts import get_object_or_404, redirect, render
-from django.template.loader import render_to_string
 from django.urls import reverse
 from django.utils import timezone
 from django.utils.crypto import salted_hmac
@@ -97,6 +96,7 @@ from .forms import (
     RaumForm,
     RentalCompletionForm,
     RentalContractForm,
+    RentalContractUploadForm,
     RoomChecklistItemForm,
     RoomChecklistPhotoUploadForm,
     RoomProtocolForm,
@@ -143,6 +143,7 @@ from .models import (
     RaumMerkmalFoto,
     Raumprotokoll,
     Rental,
+    ReturnedRentalContract,
     Stellplatz,
     StellplatzZuordnung,
     ViewingAppointment,
@@ -563,6 +564,13 @@ def pre_application_list(request: HttpRequest) -> HttpResponse:
                 ).only("application_id", "reason", "created_at"),
                 to_attr="occupancy_decline_events",
             ),
+            Prefetch(
+                "review_events",
+                queryset=ApplicationReviewEvent.objects.filter(
+                    kind=ApplicationReviewEvent.Kind.UNIT_RENTED_DECLINED
+                ).only("application_id"),
+                to_attr="unit_rented_decline_events",
+            ),
         )
         .order_by("-created_at")
     )
@@ -586,6 +594,9 @@ def _main_application_context(application, form):
         "form": form,
         "proof_groups": groups,
         "proof_count": sum(bool(group["documents"]) for group in groups),
+        "contract_return_form": (
+            RentalContractUploadForm() if _can_upload_returned_contract(application) else None
+        ),
     }
 
 
@@ -904,6 +915,76 @@ def main_application_status(request: HttpRequest, application_id: UUID) -> HttpR
         "wohnungsverwaltung/main_application_status.html",
         _main_application_context(application, form),
     )
+
+
+def _can_upload_returned_contract(application):
+    return (
+        application.acceptance_eligible
+        and application.main_application_accessible
+        and application.accepted_at is not None
+        and not hasattr(application, "rental")
+        and application.contract_progress == ApplicationReviewEvent.Kind.CONTRACT_SENT
+    )
+
+
+@never_cache
+@applicant_required
+def applicant_contract_return_upload(request, application_id):
+    if request.method != "POST":
+        return HttpResponseNotAllowed(["POST"])
+    applicant = _applicant_for_user(request)
+    application = get_object_or_404(Bewerbung, pk=application_id, person=applicant)
+    detail = redirect("wohnungsverwaltung:main_application_status", application_id=application_id)
+    if not _can_upload_returned_contract(application):
+        messages.info(request, "Für diese Bewerbung ist derzeit kein Vertragsupload möglich.")
+        return detail
+
+    form = RentalContractUploadForm(request.POST, request.FILES)
+    if not form.is_valid():
+        for error in form.errors.get("contract", ()):
+            messages.error(request, error)
+        return detail
+
+    with transaction.atomic():
+        application = _lock_viewing_application(application_id)
+        if application.person.user_id != request.user.pk:
+            raise Http404
+        if not _can_upload_returned_contract(application):
+            messages.info(request, "Für diese Bewerbung ist derzeit kein Vertragsupload möglich.")
+            return detail
+        ReturnedRentalContract.objects.create(
+            application=application, pdf=form.cleaned_data["contract"].read()
+        )
+        event = application.review_events.create(
+            kind=ApplicationReviewEvent.Kind.CONTRACT_RETURN_RECORDED,
+            actor=request.user,
+        )
+        queue_decision_notification(
+            "contract_return_recorded",
+            application.pk,
+            event.pk,
+            origin=request.build_absolute_uri("/"),
+        )
+
+    messages.success(request, "Der unterschriebene Mietvertrag wurde eingereicht.")
+    return detail
+
+
+@never_cache
+@employee_required
+def employee_returned_contract_download(request, application_id):
+    if request.method not in {"GET", "HEAD"}:
+        return HttpResponseNotAllowed(["GET", "HEAD"])
+    contract = get_object_or_404(ReturnedRentalContract, application_id=application_id)
+    response = FileResponse(
+        BytesIO(contract.pdf),
+        as_attachment=True,
+        filename="Mietvertrag-unterschrieben.pdf",
+        content_type="application/pdf",
+    )
+    response["Cache-Control"] = "private, no-store"
+    response["X-Content-Type-Options"] = "nosniff"
+    return response
 
 
 def _table_filter_context(form, groups, *, persistent=None, inline_fields=()):
@@ -1324,6 +1405,17 @@ def _employee_application_detail_response(
                 requirements_version=application.wohnung.requirements_version,
             ).exists(),
             "review_events": list(application.review_events.select_related("actor")),
+            "returned_contract_available": ReturnedRentalContract.objects.filter(
+                application=application
+            ).exists(),
+            "contract_sent_event": application.review_events.filter(
+                kind=ApplicationReviewEvent.Kind.CONTRACT_SENT
+            )
+            .order_by("-created_at")
+            .first(),
+            "contract_return_recorded": application.review_events.filter(
+                kind=ApplicationReviewEvent.Kind.CONTRACT_RETURN_RECORDED
+            ).exists(),
             "reminders": [
                 (USER_MAIL_TYPES[notice.kind][1], notice)
                 for notice in DecisionNotification.objects.filter(
@@ -1376,13 +1468,33 @@ def employee_application_accept(request, application_id):
     if request.method != "POST":
         return HttpResponseNotAllowed(["POST"])
     with transaction.atomic():
-        lock_application_notifications(application_id)
-        application = get_object_or_404(Bewerbung.objects.select_for_update(), pk=application_id)
+        application = _lock_viewing_application(application_id)
         if not application.acceptance_eligible:
             messages.error(request, "Diese Bewerbung kann nicht angenommen werden.")
         elif application.accepted_at is None:
+            person = Person.objects.select_for_update().get(pk=application.person_id)
+            other_acceptance = Bewerbung.objects.filter(
+                wohnung=application.wohnung,
+                status=BewerbungStatus.OPEN,
+                interest_withdrawn_at__isnull=True,
+                accepted_at__isnull=False,
+            ).exclude(pk=application.pk)
+            if (
+                application.wohnung.status != WohnungStatus.FREE
+                or person.wohnung_id not in (None, application.wohnung_id)
+                or other_acceptance.exists()
+                or Rental.objects.filter(wohnung=application.wohnung).exists()
+            ):
+                messages.error(request, "Bitte klären Sie zuerst die bestehende Wohnungszuordnung.")
+                return redirect(
+                    "wohnungsverwaltung:employee_application_detail", application_id=application_id
+                )
+            if person.wohnung_id is None:
+                person.wohnung_id = application.wohnung_id
+                person.save(update_fields=["wohnung", "updated_at"])
+                application.assigned_on_acceptance = True
             application.accepted_at = timezone.now()
-            application.save(update_fields=["accepted_at", "updated_at"])
+            application.save(update_fields=["accepted_at", "assigned_on_acceptance", "updated_at"])
             ApplicationReviewEvent.objects.create(
                 application=application,
                 actor=request.user,
@@ -1449,6 +1561,17 @@ def employee_application_send_contract(request, application_id):
             messages.error(request, "Der Versand ist nur für eine angenommene Bewerbung möglich.")
             return detail
 
+        progress = application.contract_progress
+        if progress == ApplicationReviewEvent.Kind.CONTRACT_RETURN_RECORDED:
+            messages.info(request, "Der Vertragsrücklauf wurde bereits erfasst.")
+            return detail
+        if not application.main_application_accessible or hasattr(application, "rental"):
+            messages.error(request, "Für diese Bewerbung kann kein Mietvertrag versendet werden.")
+            return detail
+        if progress == ApplicationReviewEvent.Kind.CONTRACT_SENT:
+            messages.info(request, "Der Mietvertrag wurde bereits zum Versand übergeben.")
+            return detail
+
         # Capture once after PDF validation. Comparison and send must use this same value.
         recipient = application.person.email
         if form.cleaned_data["recipient_confirmation"] != form.recipient_payload(
@@ -1484,20 +1607,14 @@ def employee_application_send_contract(request, application_id):
                 body = (
                     "Guten Tag,\n\n"
                     f"die Verwaltung hat Ihre Bewerbung für {application.wohnung} angenommen. "
-                    "Bitte prüfen Sie den Mietvertrag im Anhang."
+                    "Bitte prüfen und unterschreiben Sie den Mietvertrag im Anhang. "
+                    "Laden Sie den unterschriebenen Vertrag als PDF in Ihrer Hauptbewerbung hoch."
                 )
                 link_label = "Bewerbungsstatus öffnen"
-                message = EmailMultiAlternatives(
+                message = EmailMessage(
                     subject="Ihr Mietvertrag bei STE Immobilien eGbR",
                     body=f"{body}\n\n{link_label}: {status_url}",
                     to=[recipient],
-                )
-                message.attach_alternative(
-                    render_to_string(
-                        "wohnungsverwaltung/email/notification_link.html",
-                        {"body": body, "link_label": link_label, "link_url": status_url},
-                    ),
-                    "text/html",
                 )
                 message.attach(
                     "Mietvertrag.pdf", form.cleaned_data["contract"].read(), "application/pdf"
@@ -1531,6 +1648,40 @@ def _lock_viewing_application(application_id):
 
 @never_cache
 @employee_required
+def employee_contract_return_record(request, application_id):
+    if request.method != "POST":
+        return HttpResponseNotAllowed(["POST"])
+    detail = redirect(
+        "wohnungsverwaltung:employee_application_detail", application_id=application_id
+    )
+    with transaction.atomic():
+        application = _lock_viewing_application(application_id)
+        actor = _current_employee_for_contract_action(request)
+        if application.contract_progress == ApplicationReviewEvent.Kind.CONTRACT_RETURN_RECORDED:
+            messages.info(request, "Der Vertragsrücklauf wurde bereits erfasst.")
+            return detail
+        if not _can_upload_returned_contract(application):
+            messages.error(
+                request, "Ein Rücklauf kann erst nach dem Vertragsversand erfasst werden."
+            )
+            return detail
+
+        event = application.review_events.create(
+            kind=ApplicationReviewEvent.Kind.CONTRACT_RETURN_RECORDED,
+            actor=actor,
+        )
+        queue_decision_notification(
+            "contract_return_recorded",
+            application.pk,
+            event.pk,
+            origin=request.build_absolute_uri("/"),
+        )
+        messages.success(request, "Vertragsrücklauf erfasst.")
+    return detail
+
+
+@never_cache
+@employee_required
 def employee_rental_complete(request, application_id):
     if request.method != "POST":
         return HttpResponseNotAllowed(["POST"])
@@ -1553,11 +1704,11 @@ def employee_rental_complete(request, application_id):
         return _employee_application_detail_response(
             request, application_id, status=400, rental_form=form
         )
-    contract = form.cleaned_data["contract"].read()
+    uploaded_contract = form.cleaned_data["contract"]
 
     with transaction.atomic():
         application = _lock_viewing_application(application_id)
-        _current_employee_for_contract_action(request)
+        actor = _current_employee_for_contract_action(request)
         if Rental.objects.filter(application=application).exists():
             messages.info(request, "Diese Vermietung ist bereits abgeschlossen.")
             return detail
@@ -1604,7 +1755,16 @@ def employee_rental_complete(request, application_id):
             messages.error(request, "Bitte klären Sie zuerst die bestehende Wohnungszuordnung.")
             return detail
 
-        Rental.objects.create(
+        if uploaded_contract is None:
+            returned = ReturnedRentalContract.objects.filter(application=application).first()
+            if returned is None:
+                messages.error(request, "Bitte wählen Sie den Mietvertrag für den Abschluss aus.")
+                return detail
+            contract = returned.pdf
+        else:
+            contract = uploaded_contract.read()
+
+        rental = Rental.objects.create(
             application=application,
             wohnung=application.wohnung,
             tenant=account,
@@ -1615,6 +1775,40 @@ def employee_rental_complete(request, application_id):
         application.wohnung.status = WohnungStatus.TAKEN
         application.wohnung.save(update_fields=["status", "updated_at"])
         account.groups.add(Group.objects.get(name=ROLE_TENANT))
+        affected = Bewerbung.objects.filter(
+            wohnung_id=application.wohnung_id,
+            status=BewerbungStatus.OPEN,
+            interest_withdrawn_at__isnull=True,
+        ).exclude(pk=application.pk)
+        for other_id in affected.order_by("pk").values_list("pk", flat=True):
+            lock_application_notifications(other_id)
+        for other in (
+            affected.select_for_update(of=("self",)).select_related("person").order_by("pk")
+        ):
+            other.status = BewerbungStatus.DECLINED
+            other.save(update_fields=["status", "updated_at"])
+            reason = "Die Wohnung wurde anderweitig vermietet."
+            rejection = other.review_events.create(
+                actor=actor,
+                kind=ApplicationReviewEvent.Kind.UNIT_RENTED_DECLINED,
+                to_value=BewerbungStatus.DECLINED,
+                reason=reason,
+            )
+            cancel_open_viewings(other.pk, reason=reason, actor=actor)
+            queue_decision_notification(
+                "application_rejected",
+                other.pk,
+                rejection.pk,
+                other.person.user_id,
+                origin=request.build_absolute_uri("/"),
+            )
+        queue_decision_notification(
+            "rental_completed",
+            application.pk,
+            rental.pk,
+            account.pk,
+            origin=request.build_absolute_uri("/"),
+        )
 
     messages.success(request, "Vermietung abgeschlossen. Der Mietvertrag ist im Konto verfügbar.")
     return detail
@@ -2380,8 +2574,22 @@ def application_withdraw(request: HttpRequest, application_id: UUID) -> HttpResp
         # so a completion committed while this request waited is also visible.
         if Rental.objects.filter(application=application).exists():
             raise Http404("Eine abgeschlossene Vermietung kann nicht zurückgezogen werden.")
+        if application.assigned_on_acceptance:
+            person = Person.objects.select_for_update().get(pk=application.person_id)
+            if (
+                person.wohnung_id == application.wohnung_id
+                and not person.protokolle.filter(
+                    wohnung_id=application.wohnung_id,
+                    status__in=(ProtokollStatus.OPEN, ProtokollStatus.BLOCKED),
+                ).exists()
+            ):
+                person.wohnung = None
+                person.save(update_fields=["wohnung", "updated_at"])
+            application.assigned_on_acceptance = False
         application.interest_withdrawn_at = timezone.now()
-        application.save(update_fields=["interest_withdrawn_at", "updated_at"])
+        application.save(
+            update_fields=["interest_withdrawn_at", "assigned_on_acceptance", "updated_at"]
+        )
         queue_decision_notification(
             "application_withdrawn",
             application.pk,

@@ -1,8 +1,10 @@
+from datetime import timedelta
 from io import BytesIO
 from unittest.mock import patch
 
 from django.contrib.auth import get_user_model
 from django.contrib.auth.models import Group
+from django.core import mail
 from django.core.files.uploadedfile import SimpleUploadedFile
 from django.test import Client, TestCase
 from django.urls import reverse
@@ -10,7 +12,15 @@ from django.utils import timezone
 from pypdf import PdfWriter
 
 from .access import ROLE_APPLICANT, ROLE_EMPLOYEE, ROLE_TENANT
-from .models import Bewerbung, Person, Wohnung, WohnungStatus
+from .models import (
+    ApplicationReviewEvent,
+    Bewerbung,
+    BewerbungStatus,
+    Person,
+    ViewingAppointment,
+    Wohnung,
+    WohnungStatus,
+)
 
 
 class RentalCompletionTests(TestCase):
@@ -68,6 +78,78 @@ class RentalCompletionTests(TestCase):
             },
             follow=follow,
         )
+
+    def test_contract_return_and_completion_send_one_notice_per_event(self):
+        self.employee.email = self.employee.username
+        self.employee.save(update_fields=["email"])
+        self.applicant.email = self.applicant.username
+        self.applicant.save(update_fields=["email"])
+        self.client.force_login(self.employee)
+        return_url = reverse(
+            "wohnungsverwaltung:employee_contract_return_record", args=[self.application.pk]
+        )
+        with self.captureOnCommitCallbacks(execute=True):
+            self.assertEqual(self.client.post(return_url).status_code, 302)
+        self.assertFalse(self.application.review_events.exists())
+        self.assertEqual(mail.outbox, [])
+        self.application.review_events.create(kind=ApplicationReviewEvent.Kind.CONTRACT_SENT)
+        with self.captureOnCommitCallbacks(execute=True):
+            self.assertEqual(self.client.post(return_url).status_code, 302)
+            self.assertEqual(self.client.post(return_url).status_code, 302)
+        event = self.application.review_events.get(
+            kind=ApplicationReviewEvent.Kind.CONTRACT_RETURN_RECORDED
+        )
+        self.assertEqual(event.actor, self.employee)
+        self.assertEqual(len(mail.outbox), 1)
+        self.assertEqual(mail.outbox[0].to, [self.employee.email])
+        self.assertIn("Vermietung ab", mail.outbox[0].body)
+
+        with self.captureOnCommitCallbacks(execute=True):
+            self.assertContains(self.complete(), "Vermietung abgeschlossen")
+            self.assertEqual(self.client.post(self.completion_url).status_code, 302)
+        self.assertEqual(len(mail.outbox), 2)
+        self.assertEqual(mail.outbox[1].to, [self.applicant.email])
+        self.assertIn(f"http://testserver{self.contract_url}", mail.outbox[1].body)
+        self.assertEqual(mail.outbox[1].message().get_content_type(), "text/plain")
+
+    def test_completion_declines_only_open_competing_applications_and_sends_once(self):
+        self.other.email = self.other.username
+        self.other.save(update_fields=["email"])
+        self.other.groups.add(Group.objects.get(name=ROLE_APPLICANT))
+        person = Person.objects.create(user=self.other, email=self.other.email)
+        competing = Bewerbung.objects.create(wohnung=self.unit, person=person)
+        past = Bewerbung.objects.create(
+            wohnung=self.unit, person=person, interest_withdrawn_at=timezone.now()
+        )
+        apart = Bewerbung.objects.create(
+            wohnung=Wohnung.objects.create(gebaeudenummer="1", wohnungsnummer="20"),
+            person=Person.objects.create(email="another@example.test"),
+        )
+        start = timezone.now() + timedelta(days=1)
+        viewing = ViewingAppointment.objects.create(
+            application=competing, starts_at=start, ends_at=start + timedelta(minutes=30)
+        )
+
+        self.client.force_login(self.employee)
+        with self.captureOnCommitCallbacks(execute=True):
+            self.assertContains(self.complete(), "Vermietung abgeschlossen")
+            self.assertEqual(self.client.post(self.completion_url).status_code, 302)
+
+        for application in (competing, past, apart, self.application):
+            application.refresh_from_db()
+        viewing.refresh_from_db()
+        self.assertEqual(competing.status, BewerbungStatus.DECLINED)
+        self.assertEqual(viewing.status, ViewingAppointment.Status.CANCELLED)
+        self.assertEqual(past.status, BewerbungStatus.OPEN)
+        self.assertEqual(apart.status, BewerbungStatus.OPEN)
+        self.assertEqual(self.application.status, BewerbungStatus.OPEN)
+        self.assertEqual(len(mail.outbox), 1)
+        self.assertEqual(mail.outbox[0].to, [self.other.email])
+        self.assertIn("anderweitig vermietet", mail.outbox[0].body)
+        self.client.force_login(self.other)
+        page = self.client.get(reverse("wohnungsverwaltung:pre_application_list"))
+        self.assertContains(page, "Die Wohnung wurde anderweitig vermietet")
+        self.assertNotContains(page, "Haushaltsgröße überschreitet die Personenhöchstzahl")
 
     def test_employee_completes_rental_and_tenant_downloads_contract_after_login(self):
         self.client.force_login(self.employee)

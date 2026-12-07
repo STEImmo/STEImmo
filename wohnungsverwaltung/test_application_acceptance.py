@@ -6,13 +6,25 @@ from django.contrib.auth import get_user_model
 from django.contrib.auth.models import Group
 from django.core import mail
 from django.core.files.uploadedfile import SimpleUploadedFile
+from django.db import transaction
 from django.test import Client, TestCase, override_settings
 from django.urls import reverse
 from django.utils import timezone
 from pypdf import PdfWriter
 
 from .access import ROLE_APPLICANT, ROLE_EMPLOYEE
-from .models import ApplicationReviewEvent, Bewerbung, BewerbungStatus, Person, Wohnung
+from .models import (
+    AbnahmeStatus,
+    ApplicationReviewEvent,
+    Bewerbung,
+    BewerbungStatus,
+    Person,
+    Protokoll,
+    ProtokollStatus,
+    ProtokollTyp,
+    UebergabeStatus,
+    Wohnung,
+)
 
 
 @override_settings(EMAIL_BACKEND="django.core.mail.backends.locmem.EmailBackend")
@@ -84,9 +96,7 @@ class ApplicationAcceptanceTests(TestCase):
         self.assertEqual(mail.outbox[0].to, ["new-recipient@example.test"])
         status_url = "http://testserver" + reverse("wohnungsverwaltung:pre_application_list")
         self.assertIn(f"Bewerbungsstatus öffnen: {status_url}", mail.outbox[0].body)
-        html, mimetype = mail.outbox[0].alternatives[0]
-        self.assertEqual(mimetype, "text/html")
-        self.assertIn(f'<a href="{status_url}">Bewerbungsstatus öffnen</a>', html)
+        self.assertNotIn("text/html", mail.outbox[0].message().as_string())
         self.assertEqual(mail.outbox[0].attachments[0].filename, "Mietvertrag.pdf")
 
     def test_missing_tampered_or_other_application_confirmation_cannot_send(self):
@@ -188,6 +198,10 @@ class ApplicationAcceptanceTests(TestCase):
     def test_contract_goes_only_to_the_application_recipient(self):
         self.client.force_login(self.employee)
         self.accept()
+        self.person.refresh_from_db()
+        self.assertEqual(self.person.wohnung_id, self.application.wohnung_id)
+        self.assertEqual(self.application.get_next_actor_display(), "Verwaltung")
+        repeat_data = self.contract_data()
         contract = self.pdf()
         contents = contract.read()
         contract.seek(0)
@@ -197,6 +211,12 @@ class ApplicationAcceptanceTests(TestCase):
             follow=True,
         )
         self.assertContains(response, "Mietvertrag wurde zum Versand übergeben")
+        self.assertContains(response, "Mietvertrag zum Versand übergeben")
+        self.assertEqual(self.application.get_next_actor_display(), "Bewerber")
+        self.assertIn("unterschreiben", self.application.get_applicant_next_step())
+        self.assertNotContains(response, "Mietvertrag senden")
+        repeat = self.client.post(self.url("send_contract"), repeat_data, follow=True)
+        self.assertContains(repeat, "bereits zum Versand übergeben")
         self.assertEqual(len(mail.outbox), 1)
         message = mail.outbox[0]
         self.assertEqual(message.to, [self.person.email])
@@ -206,6 +226,107 @@ class ApplicationAcceptanceTests(TestCase):
                 kind=ApplicationReviewEvent.Kind.CONTRACT_SENT
             ).exists()
         )
+
+    def test_applicant_can_submit_signed_contract_once_after_dispatch(self):
+        self.client.force_login(self.employee)
+        self.accept()
+        self.client.post(self.url("send_contract"), self.contract_data())
+        upload = reverse(
+            "wohnungsverwaltung:applicant_contract_return_upload", args=[self.application.pk]
+        )
+        download = reverse(
+            "wohnungsverwaltung:employee_returned_contract_download", args=[self.application.pk]
+        )
+        self.client.force_login(self.applicant)
+        applicant_page = reverse(
+            "wohnungsverwaltung:main_application_status", args=[self.application.pk]
+        )
+        self.assertContains(self.client.get(applicant_page), "Mietvertrag einreichen")
+        self.assertEqual(self.client.get(download).status_code, 403)
+        invalid = SimpleUploadedFile("vertrag.pdf", b"kein PDF", "application/pdf")
+        self.client.post(upload, {"contract": invalid})
+        self.assertFalse(hasattr(self.application, "returned_contract"))
+        pdf = self.pdf()
+        expected = pdf.read()
+        pdf.seek(0)
+        for contract in (pdf, self.pdf()):
+            with self.captureOnCommitCallbacks(execute=True):
+                self.assertEqual(self.client.post(upload, {"contract": contract}).status_code, 302)
+        self.application.refresh_from_db()
+        self.assertEqual(self.application.get_next_actor_display(), "Verwaltung")
+        self.assertNotContains(self.client.get(applicant_page), "Mietvertrag einreichen")
+        self.assertEqual(
+            self.application.review_events.filter(kind="contract_return_recorded").count(), 1
+        )
+        self.client.force_login(self.employee)
+        response = self.client.get(download)
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(b"".join(response.streaming_content), expected)
+        page = self.client.get(self.url("detail"))
+        self.assertContains(page, "Leer lassen, um den eingereichten Vertrag zu übernehmen")
+        completion = reverse(
+            "wohnungsverwaltung:employee_rental_complete", args=[self.application.pk]
+        )
+        self.assertContains(
+            self.client.post(
+                completion,
+                {
+                    "account": self.applicant.pk,
+                    "assignment_confirmation": page.context["rental_form"][
+                        "assignment_confirmation"
+                    ].value(),
+                },
+                follow=True,
+            ),
+            "Vermietung abgeschlossen",
+        )
+        self.application.refresh_from_db()
+        self.assertEqual(bytes(self.application.rental.contract_pdf), expected)
+
+    def test_legacy_contract_return_blocks_dispatch(self):
+        self.client.force_login(self.employee)
+        self.accept()
+        data = self.contract_data()
+        self.application.review_events.create(
+            kind=ApplicationReviewEvent.Kind.CONTRACT_RETURN_RECORDED
+        )
+        response = self.client.post(self.url("send_contract"), data, follow=True)
+        self.assertContains(response, "Der Vertragsrücklauf wurde bereits erfasst")
+        self.assertNotContains(response, "Mietvertrag senden")
+        self.assertEqual(mail.outbox, [])
+        self.assertFalse(
+            self.application.review_events.filter(
+                kind=ApplicationReviewEvent.Kind.CONTRACT_SENT
+            ).exists()
+        )
+
+    def test_withdrawal_preserves_assignment_for_unfinished_handover(self):
+        withdraw = reverse("wohnungsverwaltung:application_withdraw", args=[self.application.pk])
+        for status in (ProtokollStatus.OPEN, ProtokollStatus.BLOCKED):
+            with self.subTest(status=status), transaction.atomic():
+                self.client.force_login(self.employee)
+                self.accept()
+                self.person.refresh_from_db()
+                protocol = Protokoll.objects.create(
+                    person=self.person,
+                    wohnung=self.application.wohnung,
+                    status=status,
+                    protokoll_typ=ProtokollTyp.MOVE_IN,
+                    uebergabe_status=UebergabeStatus.RENOVATED,
+                    abnahme_status=AbnahmeStatus.ACCEPTED,
+                )
+                self.client.force_login(self.applicant)
+                self.assertEqual(self.client.post(withdraw).status_code, 302)
+                self.person.refresh_from_db()
+                self.application.refresh_from_db()
+                self.assertEqual(self.person.wohnung_id, protocol.wohnung_id)
+                self.assertIsNotNone(self.application.interest_withdrawn_at)
+                if status == ProtokollStatus.OPEN:
+                    self.client.force_login(self.employee)
+                    edit = reverse("wohnungsverwaltung:handover_protocol_edit", args=[protocol.pk])
+                    form = self.client.get(edit).context["form"]
+                    self.assertIn(self.person, form.fields["person"].queryset)
+                transaction.set_rollback(True)
 
     def test_failed_delivery_does_not_report_success_and_can_be_retried(self):
         self.client.force_login(self.employee)
