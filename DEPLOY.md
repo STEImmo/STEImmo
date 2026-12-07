@@ -39,6 +39,8 @@ Der Kopierbefehl bricht ab, wenn die Zieldatei bereits existiert. Bei einer best
 | `DJANGO_CALLBACK_RECIPIENTS` | Empfänger für Rückrufwünsche. Vor Aktivierung der Funktion konfigurieren. |
 | `DJANGO_DECISION_NOTIFICATION_ORIGIN` | Für den Erinnerungsversand erforderlich. Öffentlicher HTTPS-Ursprung ohne Pfad, etwa `https://steimmo-projekt-page.justus.software`. |
 
+Eigene Volume-Namen vor dem ersten Release mit `docker volume create VOLUME_NAME` bereitstellen. `VOLUME_NAME` jeweils durch den in der Env eingetragenen PostgreSQL- oder Media-Volume-Namen ersetzen. Bei einer bestehenden Installation die vorhandenen Datenträger übernehmen. Der Bootstrap erstellt die beiden Standard-Volumes.
+
 ## 3. DNS, Caddy und Proxy-Vertrauen einrichten
 
 DNS auf den Zielserver zeigen lassen. Den öffentlichen Static-Pfad `/srv/steimmo/public` schreibgeschützt in Caddy einbinden und den Site-Block aus [ops/caddy-steimmo.caddy](ops/caddy-steimmo.caddy) übernehmen. Das Caddyfile validieren und laden. Die genaue Reihenfolge für die einmalige Neuerstellung des Caddy-Containers steht im [Deployment-ADR](docs/decisions/0018-ghcr-server-deployment.md#root-befehle-für-den-bestätigten-server).
@@ -51,12 +53,29 @@ bash ops/proxy-source.sh n8n-docker-caddy-1 172.17.0.1 'ghcr.io/steimmo/steimmo@
 
 Die Ausgabe in `DJANGO_LOGIN_THROTTLE_TRUSTED_PROXY_IPS` eintragen. Nach einer späteren Neuerstellung des Proxys die Adresse erneut prüfen.
 
-## 4. GitHub konfigurieren, deployen und abnehmen
+## 4. Release auf dem Server ausrollen und abnehmen
 
-1. Das GitHub-Environment `deploy` auf `main` beschränken. `DEPLOY_KNOWN_HOSTS` mit dem unabhängig geprüften SSH-Hostschlüssel setzen und `DEPLOY_SSH_PASSWORD` im geschützten Secret-Store hinterlegen. Zielhost, Port, Benutzer und Pfad mit dem [Deploy-Workflow](.github/workflows/deploy.yml) abgleichen.
-2. Nach Betriebsfreigabe das geprüfte ARM64-Image per Digest ausrollen. Bei Updates sichert das [Release-Skript](ops/deploy.sh) PostgreSQL und Media vor der Migration. Anschließend sammelt es statische Dateien und prüft die Erreichbarkeit.
-3. Commit, Image-Digest, Vorgängerrelease, Sicherungsreferenz und Migrationsergebnis festhalten. Die Produktionsprüfungen mit den folgenden Befehlen ausführen. Die Ergebnisse und die HTTPS-Prüfung von Startseite, `/health/` und einer Static-Datei zum Release ablegen.
-4. Im Fehlerfall Phase und Ursache festhalten. Vor einem Image-Rollback die Schemakompatibilität prüfen. Ein Datenbank- oder Media-Restore erfordert eine eigene Freigabe.
+Nach Betriebsfreigabe als `deploy` im Stammverzeichnis des Checkouts für das vorgesehene Release ausführen. Bei der Eingabe den Digest des für genau diesen Commit bereitgestellten ARM64-Images verwenden.
+
+```bash
+(
+  set -e
+  steimmo_root=/srv/steimmo
+  steimmo_commit=$(git rev-parse HEAD)
+  steimmo_release="$steimmo_commit-$(date +%s)-$$"
+  read -r -p 'Vollständige GHCR-Image-Referenz mit Digest: ' steimmo_image
+  steimmo_incoming="$steimmo_root/incoming/$steimmo_release"
+
+  mkdir -m 700 -- "$steimmo_incoming"
+  cp -- docker/compose.prod.yaml ops/deploy.sh "$steimmo_incoming/"
+  bash "$steimmo_incoming/deploy.sh" "$steimmo_root" "$steimmo_release" \
+    "$steimmo_image" "$steimmo_commit" production
+)
+```
+
+Das Release-Skript sichert bei Updates PostgreSQL und Media vor der Migration. Anschließend sammelt es statische Dateien und prüft die HTTPS-Erreichbarkeit. Commit, Image-Digest, Vorgängerrelease, Sicherungsreferenz, Migrationsergebnis und die Ergebnisse der Prüfungen für Startseite, `/health/` und Static-Dateien zum Release ablegen.
+
+Im Fehlerfall Phase und Ursache festhalten. Vor einem Image-Rollback die Schemakompatibilität prüfen. Ein Datenbank- oder Media-Restore erfordert eine eigene Freigabe.
 
 Als `deploy` auf dem Zielserver die folgende Funktion im Terminal definieren. Sie verwendet das aktive Release und dessen Image-Digest.
 
@@ -96,6 +115,32 @@ steimmo_manage check --deploy
 | Erstzugang | Verfahren zur sicheren Übergabe, vorgesehene Rolle und Rechte des ersten Verwaltungskontos sowie Trennung von Produktion, Demo und Entwicklung | Anmeldung, MFA und Zugriff mit der vorgesehenen Rolle prüfen. Demo-Daten und Demo-Mailbetrieb separat prüfen. [#144](https://github.com/STEImmo/STEImmo/issues/144) |
 
 Die [Env-Vorlage](docker/.env.prod.example) ist die Referenz für Variablennamen. Die Produktionsdatei liegt unter `/srv/steimmo/shared/.env`. Technische Mail- und Sicherheitsvorgaben werden durch den Betrieb gepflegt. [#184](https://github.com/STEImmo/STEImmo/issues/184), [#196](https://github.com/STEImmo/STEImmo/issues/196)
+
+### Ersten Benutzerverwalter anlegen
+
+Nach erfolgreicher Release-Abnahme mit der Funktion aus Schritt 4 das erste Verwaltungskonto erstellen. Die drei Beispielangaben durch die freigegebenen Kontodaten ersetzen. Das Anfangspasswort wird verdeckt eingelesen und über die Standardeingabe an Django übergeben.
+
+```bash
+(
+  set +x
+  read -r -s -p 'Anfangspasswort: ' steimmo_initial_password || exit 1
+  printf '\n'
+  printf '%s\n' "$steimmo_initial_password" | steimmo_manage shell -c '
+from sys import stdin
+from django.core.management import call_command
+
+call_command(
+    "create_initial_user_manager",
+    email="verwaltung@example.org",
+    first_name="Vorname",
+    last_name="Nachname",
+    password=stdin.readline().rstrip("\n"),
+)
+'
+)
+```
+
+Das Anfangspasswort sicher an die zuständige Person übergeben und Anmeldung, Mitarbeiter-MFA sowie die Rechte der Benutzerverwaltung prüfen.
 
 ### Laufender Betrieb
 
