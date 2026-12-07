@@ -14,7 +14,7 @@ Das Skript legt Verzeichnisse unter `/srv/steimmo`, das Produktionsnetzwerk und 
 
 ## 2. Django-Konfiguration und Produktions-Env anlegen
 
-`docker/compose.prod.yaml` setzt `DJANGO_SETTINGS_MODULE=config.settings_production`. [config/settings_production.py](config/settings_production.py) und die Basisdatei `config/settings.py` kommen bereits im Release-Image mit. Die standortspezifischen Werte werden in `/srv/steimmo/shared/.env` eingetragen. Bei einer Erstinstallation aus dem Release-Verzeichnis ausführen.
+`docker/compose.prod.yaml` setzt `DJANGO_SETTINGS_MODULE=config.settings_production`. [config/settings_production.py](config/settings_production.py) und die Basisdatei `config/settings.py` kommen bereits im Release-Image mit. Die standortspezifischen Werte werden in `/srv/steimmo/shared/.env` eingetragen. Bei der Erstinstallation den folgenden Befehl vom Stammverzeichnis eines Repository-Checkouts auf dem Zielserver ausführen. Die Vorlage liegt dort unter `docker/.env.prod.example`.
 
 ```bash
 sudo -u deploy bash -c '
@@ -64,6 +64,10 @@ Als `deploy` auf dem Zielserver die folgende Funktion im Terminal definieren. Si
 steimmo_manage() (
   set -e
   release=$(realpath -e /srv/steimmo/current)
+  if [[ $(cat "$release/mode.txt") != production ]]; then
+    printf 'Das aktive Release ist nicht als Produktion ausgewiesen.\n' >&2
+    return 1
+  fi
   export STEIMMO_ENV_FILE=/srv/steimmo/shared/.env
   STEIMMO_IMAGE=$(cat "$release/image.txt")
   export STEIMMO_IMAGE
