@@ -58,12 +58,22 @@ Eigene Volume-Namen vor dem ersten Release mit `docker volume create VOLUME_NAME
 
 ## 3. DNS, Caddy und Proxy-Vertrauen einrichten
 
-DNS auf den Zielserver zeigen lassen. Den öffentlichen Static-Pfad `/srv/steimmo/public` schreibgeschützt in Caddy einbinden und den Site-Block aus [ops/caddy-steimmo.caddy](ops/caddy-steimmo.caddy) übernehmen. Im Site-Block `steimmo.example.org` durch die öffentliche Domain und bei Bedarf die interne Bind-Adresse ersetzen. Das Caddyfile validieren und laden. Beim ersten Einbinden des Mounts den Caddy-Dienst aus seinem Compose-Verzeichnis nach erfolgreichem `docker compose config --quiet` einmalig mit `docker compose up -d --no-deps --force-recreate caddy` neu erstellen. Anschließend im Caddy-Container `caddy validate --config /etc/caddy/Caddyfile` und `caddy reload --config /etc/caddy/Caddyfile` ausführen.
-
-Als Administrator mit einem verfügbaren Image-Digest die Proxy-Adresse messen. Containername und Bind-Adresse entsprechen hier dem vorgesehenen Server.
+1. Die öffentliche Domain im DNS auf den Zielserver zeigen lassen und die Erreichbarkeit von 80/TCP und 443/TCP sicherstellen. In der Produktions-Env denselben Host und HTTPS-Ursprung eintragen.
+2. Den vorhandenen Caddy-Dienst um den schreibgeschützten Mount `/srv/steimmo/public:/srv/steimmo/public:ro` ergänzen. Den Site-Block aus [ops/caddy-steimmo.caddy](ops/caddy-steimmo.caddy) in das vorhandene Caddyfile übernehmen. `steimmo.example.org` durch die öffentliche Domain und die Proxy-Adresse bei Bedarf durch den Wert aus `STEIMMO_BIND_IP` mit Port 8010 ersetzen. Die Konfiguration der anderen Sites beibehalten.
+3. Im Verzeichnis des Caddy-Stacks beide Konfigurationen prüfen. Den Namen des laufenden Caddy-Containers und bei Bedarf den Caddyfile-Pfad anpassen. Erst nach erfolgreicher Prüfung den Caddy-Dienst mit dem neuen Mount neu erstellen. Bei einem späteren reinen Caddyfile-Update genügt nach der Validierung ein Reload.
 
 ```bash
-bash ops/proxy-source.sh n8n-docker-caddy-1 172.17.0.1 'registry.example.org/immobilien/steimmo@sha256:<digest>'
+caddy_container=CADDY_CONTAINER
+docker compose config --quiet &&
+  docker exec -i "$caddy_container" caddy validate --config - --adapter caddyfile < Caddyfile &&
+  docker compose up -d --no-deps --force-recreate caddy
+```
+
+Anschließend als Administrator mit dem **aktuellen** Caddy-Containernamen die vom Webcontainer gesehene Proxy-IP messen. Die Bind-Adresse muss dem Wert aus der Produktions-Env entsprechen. Den Beispiel-Digest durch die vollständige Referenz des zuvor geladenen Images ersetzen.
+
+```bash
+bash ops/proxy-source.sh CADDY_CONTAINER 172.17.0.1 \
+  'registry.example.org/immobilien/steimmo@sha256:<digest>'
 ```
 
 Die Ausgabe in `DJANGO_LOGIN_THROTTLE_TRUSTED_PROXY_IPS` eintragen. Nach einer späteren Neuerstellung des Proxys die Adresse erneut prüfen.
