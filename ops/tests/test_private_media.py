@@ -41,9 +41,7 @@ class PrivateMediaVerifierTests(unittest.TestCase):
         source = (probe.ROOT / "ops/caddy-steimmo.caddy").read_text(encoding="utf-8")
         adapted = probe.local_config(source)
         self.assertIn("handle /media/* {\n\t\trespond 404", adapted)
-        restored = adapted.replace(
-            "localhost {\n\ttls internal", "steimmo.example.org {"
-        )
+        restored = adapted.replace("localhost {\n\ttls internal", "steimmo.example.org {")
         restored = restored.replace(
             "reverse_proxy host.docker.internal:8000", "reverse_proxy 172.17.0.1:8010"
         )
