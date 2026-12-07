@@ -17,10 +17,14 @@ Das Skript legt Verzeichnisse unter `/srv/steimmo`, das Produktionsnetzwerk und 
 `docker/compose.prod.yaml` setzt `DJANGO_SETTINGS_MODULE=config.settings_production`. [config/settings_production.py](config/settings_production.py) und die Basisdatei `config/settings.py` kommen bereits im Release-Image mit. Die standortspezifischen Werte werden in `/srv/steimmo/shared/.env` eingetragen. Bei einer Erstinstallation aus dem Release-Verzeichnis ausführen.
 
 ```bash
-sudo install -m 0600 -o deploy docker/.env.prod.example /srv/steimmo/shared/.env
+sudo -u deploy bash -c '
+  set -o noclobber
+  umask 077
+  cat > /srv/steimmo/shared/.env
+' < docker/.env.prod.example
 ```
 
-Bei einer bestehenden Installation die vorhandene Datei bearbeiten. Den Kopierbefehl ausschließlich bei einer frischen Installation verwenden. Alle Platzhalter ersetzen. Für Django und PostgreSQL getrennte Geheimnisse erzeugen, etwa je einmal mit `openssl rand -hex 32`. Bei einer vorhandenen Datenbank die gültigen Zugangsdaten und bisherigen Volume-Namen übernehmen.
+Der Kopierbefehl bricht ab, wenn die Zieldatei bereits existiert. Bei einer bestehenden Installation die vorhandene Datei bearbeiten. Alle Platzhalter ersetzen. Für Django und PostgreSQL getrennte Geheimnisse erzeugen, etwa je einmal mit `openssl rand -hex 32`. Bei einer vorhandenen Datenbank die gültigen Zugangsdaten und bisherigen Volume-Namen übernehmen.
 
 | Einstellung | Wert festlegen |
 | --- | --- |
@@ -51,8 +55,25 @@ Die Ausgabe in `DJANGO_LOGIN_THROTTLE_TRUSTED_PROXY_IPS` eintragen. Nach einer s
 
 1. Das GitHub-Environment `deploy` auf `main` beschränken. `DEPLOY_KNOWN_HOSTS` mit dem unabhängig geprüften SSH-Hostschlüssel setzen und `DEPLOY_SSH_PASSWORD` im geschützten Secret-Store hinterlegen. Zielhost, Port, Benutzer und Pfad mit dem [Deploy-Workflow](.github/workflows/deploy.yml) abgleichen.
 2. Nach Betriebsfreigabe das geprüfte ARM64-Image per Digest ausrollen. Bei Updates sichert das [Release-Skript](ops/deploy.sh) PostgreSQL und Media vor der Migration. Anschließend sammelt es statische Dateien und prüft die Erreichbarkeit.
-3. Commit, Image-Digest, Vorgängerrelease, Sicherungsreferenz und Migrationsergebnis festhalten. Im Produktionsstack `python manage.py deployment_preflight` und `python manage.py check --deploy` ausführen. Die Ergebnisse und die HTTPS-Prüfung von Startseite, `/health/` und einer Static-Datei zum Release ablegen.
+3. Commit, Image-Digest, Vorgängerrelease, Sicherungsreferenz und Migrationsergebnis festhalten. Die Produktionsprüfungen mit den folgenden Befehlen ausführen. Die Ergebnisse und die HTTPS-Prüfung von Startseite, `/health/` und einer Static-Datei zum Release ablegen.
 4. Im Fehlerfall Phase und Ursache festhalten. Vor einem Image-Rollback die Schemakompatibilität prüfen. Ein Datenbank- oder Media-Restore erfordert eine eigene Freigabe.
+
+Als `deploy` auf dem Zielserver die folgende Funktion im Terminal definieren. Sie verwendet das aktive Release und dessen Image-Digest.
+
+```bash
+steimmo_manage() (
+  set -e
+  release=$(realpath -e /srv/steimmo/current)
+  export STEIMMO_ENV_FILE=/srv/steimmo/shared/.env
+  STEIMMO_IMAGE=$(cat "$release/image.txt")
+  export STEIMMO_IMAGE
+  docker compose --project-name steimmo --env-file "$STEIMMO_ENV_FILE" \
+    --file "$release/compose.prod.yaml" exec -T web python manage.py "$@"
+)
+
+steimmo_manage deployment_preflight
+steimmo_manage check --deploy
+```
 
 ## 5. Betriebscheckliste für den Produktionsrollout
 
@@ -83,14 +104,14 @@ Die [Env-Vorlage](docker/.env.prod.example) ist die Referenz für Variablennamen
 
 ### Erinnerungsversand prüfen und freigeben
 
-Im Webcontainer des Produktionsstacks zuerst die Vorschau ausführen. Sie versendet keine E-Mails.
+Mit der in Schritt 4 definierten Funktion zuerst die Vorschau ausführen. Sie versendet keine E-Mails.
 
 ```bash
-python manage.py remind_open_steps
+steimmo_manage remind_open_steps
 ```
 
 Für Links in den E-Mails setzt der Betrieb `DJANGO_DECISION_NOTIFICATION_ORIGIN` in `/srv/steimmo/shared/.env` auf den öffentlichen HTTPS-Ursprung und übernimmt die aktualisierte Umgebung beim nächsten freigegebenen Release. Der Versand erfordert außerdem einen aktiven SMTP-Zugang. Erst nach Betriebsfreigabe den Versand ausführen und den regelmäßigen Lauf einrichten.
 
 ```bash
-python manage.py remind_open_steps --send
+steimmo_manage remind_open_steps --send
 ```
